@@ -1,0 +1,32 @@
+using OrderPay.Core.Entities;
+
+namespace OrderPay.Core.Interfaces;
+
+public interface IProductRepository
+{
+    Task<List<Product>> GetActiveAsync(CancellationToken ct = default);
+    Task<Product?> GetByIdAsync(int id, CancellationToken ct = default);
+    Task<List<Product>> GetByIdsAsync(IEnumerable<int> ids, CancellationToken ct = default);
+    Task AddAsync(Product product, CancellationToken ct = default);
+}
+
+public interface IOrderRepository
+{
+    Task<Order?> GetByIdWithDetailsAsync(int id, CancellationToken ct = default);
+    Task<List<Order>> GetPagedAsync(int page, int pageSize, CancellationToken ct = default);
+    Task AddAsync(Order order, CancellationToken ct = default);
+}
+
+public interface IPaymentTransactionRepository
+{
+    Task<PaymentTransaction?> GetByIdempotencyKeyAsync(string key, CancellationToken ct = default);
+    Task AddAsync(PaymentTransaction transaction, CancellationToken ct = default);
+}
+
+public interface IUnitOfWork
+{
+    Task SaveChangesAsync(CancellationToken ct = default);
+
+    /// <summary>Verilen işi tek bir veritabanı transaction'ı içinde çalıştırır; hata olursa hepsi geri alınır.</summary>
+    Task ExecuteInTransactionAsync(Func<Task> work, CancellationToken ct = default);
+}

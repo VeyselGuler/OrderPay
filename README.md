@@ -1,0 +1,97 @@
+# OrderPay – Sipariş ve Ödeme API'si
+
+ASP.NET Core 8 ile yazılmış bir e-ticaret sipariş ve ödeme servisi. Asıl odak, gerçek ödeme sistemlerinde
+karşılaşılan sorunlar: **çift tahsilatın önlenmesi (idempotency)**, **stok tutarlılığı**, **eşzamanlı istekler**
+ve **ödeme alınıp sipariş tamamlanamazsa otomatik iade**.
+
+> An ASP.NET Core 8 order & payment API focused on real-world payment problems: idempotent charges,
+> stock consistency under concurrency, automatic refunds, iyzico integration, Redis caching and Docker.
+
+## Özellikler
+
+- **Katmanlı mimari (N-Tier):** `Core` (iş kuralları, dış bağımlılık yok) → `Infrastructure` (EF Core, Redis, ödeme sağlayıcıları) → `Api`
+- **Idempotent ödeme:** `Idempotency-Key` başlığı ile aynı istek tekrar gelirse ikinci kez para çekilmez, ilk sonuç döner. Veritabanında unique index ile de garanti altında.
+- **Stok tutarlılığı:** Ödemeden önce ve sonra stok kontrolü, `RowVersion` ile optimistic concurrency. Ödeme alındıktan sonra stok tükenirse ödeme **otomatik iade** edilir.
+- **Ödeme sağlayıcı soyutlaması:** `IPaymentProvider` arayüzü. `Fake` (internet gerektirmez) ve **iyzico sandbox** (IYZWSv2 HMAC-SHA256 imzalama, SDK'sız) uygulamaları var. PayTR veya banka sanal POS'u aynı arayüzle eklenebilir.
+- **Fiyat güvenliği:** Sipariş tutarı istemciden alınmaz, her zaman veritabanındaki fiyattan hesaplanır.
+- **Redis cache (Cache-Aside):** Ürün listesi Redis'te tutulur, ürün eklenince geçersiz kılınır. Redis yoksa bellek içi cache'e düşer; cache hatası uygulamayı durdurmaz.
+- **JWT kimlik doğrulama:** Ürün ekleme ve sipariş listeleme sadece Admin rolüne açık.
+- **Merkezi hata yönetimi:** Tüm hatalar RFC 7807 `ProblemDetails` formatında döner (404 / 400 / 409 / 500).
+- **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (14 test).
+- **Docker Compose:** API + SQL Server + Redis tek komutla ayağa kalkar.
+
+## Ödeme akışı
+
+```
+POST /api/orders/{id}/payments   (Idempotency-Key: abc-123)
+        │
+        ├─ Bu anahtar daha önce kullanıldı mı? ── evet ──► ilk sonucu dön (IsReplay = true)
+        │
+        ├─ Sipariş ödenebilir mi? (Pending / PaymentFailed)
+        ├─ Kart bilgisi geçerli mi?
+        ├─ Stok yeterli mi?            ── hayır ──► 400, para çekilmez
+        │
+        ├─ Ödeme sağlayıcısından tahsilat  (DB transaction DIŞINDA)
+        │
+        └─ Tek transaction içinde:
+             başarılı  → stok düş, sipariş = Paid
+             başarısız → sipariş = PaymentFailed (yeni anahtarla tekrar denenebilir)
+             ödeme alındı ama stok/eşzamanlılık hatası → ödeme İADE edilir
+```
+
+## Çalıştırma
+
+### Docker ile (önerilen)
+
+```bash
+docker compose up --build
+```
+
+Swagger: http://localhost:8080/swagger
+
+### Rider / Visual Studio ile
+
+1. SQL Server'ı başlat: `docker compose up sqlserver redis -d`
+2. `src/OrderPay.Api` projesini çalıştır → http://localhost:5080/swagger
+3. Örnek istekler: `src/OrderPay.Api/OrderPay.Api.http`
+
+Veritabanı ilk açılışta otomatik oluşturulur ve örnek ürünler eklenir.
+
+### Testler
+
+```bash
+dotnet test
+```
+
+## Hızlı deneme
+
+Tüm endpoint'ler, test verileri ve adım adım senaryolar: [docs/API-REHBERI.md](docs/API-REHBERI.md)
+
+| Adım | İstek |
+|---|---|
+| Ürünler | `GET /api/products` |
+| Sipariş | `POST /api/orders` → `{ "customerEmail": "a@b.com", "items": [{ "productId": 1, "quantity": 2 }] }` |
+| Ödeme | `POST /api/orders/1/payments` + `Idempotency-Key` başlığı |
+| Admin girişi | `POST /api/auth/login` → `admin` / `Admin123!` |
+
+**Test kartları (Fake sağlayıcı):**
+
+| Kart | Sonuç |
+|---|---|
+| 5528790000000008 | Başarılı |
+| 4111111111111129 | Yetersiz bakiye |
+| 4129111111111111 | Kart bloke |
+
+### iyzico sandbox ile denemek
+
+`appsettings.json` içinde `Payment:Provider` değerini `Iyzico` yap ve [sandbox-merchant.iyzipay.com](https://sandbox-merchant.iyzipay.com) üzerinden aldığın API anahtarlarını gir.
+
+## Teknolojiler
+
+C# · .NET 8 · ASP.NET Core Web API · Entity Framework Core · SQL Server · Redis · JWT · Swagger · xUnit · Docker
+
+## Notlar
+
+- Admin kullanıcısı demo amaçlı `appsettings.json` içinde. Gerçek projede ASP.NET Identity ve hash'lenmiş şifre kullanılır, gizli anahtarlar ortam değişkeninden veya Key Vault'tan okunur.
+- Veritabanı `EnsureCreated` ile oluşturuluyor. Üretim için `dotnet ef migrations add Initial` ile migration'a geçilir.
+- Kart bilgisi veritabanına kaydedilmez, sadece son 4 hane tutulur.

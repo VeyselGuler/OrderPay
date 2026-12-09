@@ -1,0 +1,48 @@
+@host = http://localhost:5080
+
+### Ürünleri listele (ikinci istekte cache'ten gelir)
+GET {{host}}/api/products
+
+### Sipariş oluştur
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "customerEmail": "musteri@example.com",
+  "items": [
+    { "productId": 1, "quantity": 2 },
+    { "productId": 2, "quantity": 1 }
+  ]
+}
+
+### Önce yetersiz bakiye senaryosu (Fake sağlayıcı) → sipariş PaymentFailed olur, tekrar ödenebilir
+POST {{host}}/api/orders/1/payments
+Content-Type: application/json
+Idempotency-Key: 7f1c2a9e-0002
+
+{
+  "cardHolderName": "Demo Musteri",
+  "cardNumber": "4111111111111129",
+  "expireMonth": "12",
+  "expireYear": "2030",
+  "cvc": "123"
+}
+
+### Siparişi öde (başarılı kart). Aynı Idempotency-Key ile tekrar gönderince ikinci kez para çekilmez.
+POST {{host}}/api/orders/1/payments
+Content-Type: application/json
+Idempotency-Key: 7f1c2a9e-0001
+
+{
+  "cardHolderName": "Demo Musteri",
+  "cardNumber": "5528790000000008",
+  "expireMonth": "12",
+  "expireYear": "2030",
+  "cvc": "123"
+}
+
+### Admin girişi
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{ "username": "admin", "password": "Admin123!" }

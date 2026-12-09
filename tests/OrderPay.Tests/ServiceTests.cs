@@ -1,0 +1,201 @@
+using OrderPay.Core.Dtos;
+using OrderPay.Core.Entities;
+using OrderPay.Core.Enums;
+using OrderPay.Core.Exceptions;
+using OrderPay.Core.Services;
+using Xunit;
+
+namespace OrderPay.Tests;
+
+public class ServiceTests
+{
+    private readonly FakeStore _store = new();
+    private readonly StubPaymentProvider _provider = new();
+    private readonly FakeCache _cache = new();
+
+    private readonly OrderService _orders;
+    private readonly PaymentService _payments;
+    private readonly ProductService _productService;
+
+    private static readonly PayOrderRequest ValidCard =
+        new("Demo Musteri", "5528790000000008", "12", "2030", "123");
+
+    public ServiceTests()
+    {
+        _store.Products.Add(new Product { Id = 1, Name = "Klavye", Price = 100m, Stock = 5 });
+        _store.Products.Add(new Product { Id = 2, Name = "Mouse", Price = 50m, Stock = 1 });
+
+        var productRepo = new FakeProductRepository(_store);
+        var orderRepo = new FakeOrderRepository(_store);
+        var uow = new FakeUnitOfWork(_store);
+
+        _orders = new OrderService(orderRepo, productRepo, uow);
+        _payments = new PaymentService(orderRepo, productRepo, new FakePaymentRepository(_store), _provider, uow, _cache);
+        _productService = new ProductService(productRepo, uow, _cache);
+    }
+
+    private Task<OrderDto> CreateOrder(params (int productId, int qty)[] items) =>
+        _orders.CreateAsync(new CreateOrderRequest("Test@Example.com",
+            items.Select(i => new OrderItemRequest(i.productId, i.qty)).ToList()));
+
+    [Fact]
+    public async Task CreateOrder_calculates_total_from_database_prices_and_merges_duplicate_lines()
+    {
+        var order = await CreateOrder((1, 2), (2, 1), (1, 1));
+
+        Assert.Equal(2, order.Items.Count);
+        Assert.Equal(3, order.Items.Single(i => i.ProductId == 1).Quantity);
+        Assert.Equal(350m, order.TotalAmount); // 3*100 + 1*50
+        Assert.Equal("test@example.com", order.CustomerEmail);
+        Assert.Equal(OrderStatus.Pending, order.Status);
+    }
+
+    [Fact]
+    public async Task CreateOrder_with_insufficient_stock_throws()
+    {
+        await Assert.ThrowsAsync<BusinessRuleException>(() => CreateOrder((2, 2)));
+    }
+
+    [Fact]
+    public async Task CreateOrder_with_unknown_product_throws_not_found()
+    {
+        await Assert.ThrowsAsync<NotFoundException>(() => CreateOrder((99, 1)));
+    }
+
+    [Fact]
+    public async Task Successful_payment_marks_order_paid_and_decreases_stock()
+    {
+        var order = await CreateOrder((1, 2));
+
+        var result = await _payments.PayAsync(order.Id, ValidCard, "key-1");
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(OrderStatus.Paid, result.OrderStatus);
+        Assert.Equal(3, _store.Products.Single(p => p.Id == 1).Stock);
+        Assert.Single(_store.Payments);
+        Assert.Equal("0008", _store.Payments[0].CardLastFour);
+    }
+
+    [Fact]
+    public async Task Failed_payment_marks_order_failed_and_keeps_stock()
+    {
+        var order = await CreateOrder((1, 2));
+        _provider.NextChargeSucceeds = false;
+
+        var result = await _payments.PayAsync(order.Id, ValidCard, "key-1");
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(OrderStatus.PaymentFailed, result.OrderStatus);
+        Assert.Equal(5, _store.Products.Single(p => p.Id == 1).Stock);
+        Assert.Equal("Yetersiz bakiye.", result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Failed_payment_can_be_retried_with_new_key()
+    {
+        var order = await CreateOrder((1, 1));
+        _provider.NextChargeSucceeds = false;
+        await _payments.PayAsync(order.Id, ValidCard, "key-1");
+
+        _provider.NextChargeSucceeds = true;
+        var retry = await _payments.PayAsync(order.Id, ValidCard, "key-2");
+
+        Assert.True(retry.IsSuccess);
+        Assert.Equal(OrderStatus.Paid, retry.OrderStatus);
+        Assert.Equal(2, _provider.ChargeCount);
+    }
+
+    [Fact]
+    public async Task Same_idempotency_key_does_not_charge_twice()
+    {
+        var order = await CreateOrder((1, 1));
+
+        var first = await _payments.PayAsync(order.Id, ValidCard, "same-key");
+        var second = await _payments.PayAsync(order.Id, ValidCard, "same-key");
+
+        Assert.Equal(1, _provider.ChargeCount);
+        Assert.False(first.IsReplay);
+        Assert.True(second.IsReplay);
+        Assert.Equal(first.ProviderPaymentId, second.ProviderPaymentId);
+        Assert.Equal(4, _store.Products.Single(p => p.Id == 1).Stock);
+    }
+
+    [Fact]
+    public async Task Idempotency_key_reused_for_another_order_is_rejected()
+    {
+        var order1 = await CreateOrder((1, 1));
+        var order2 = await CreateOrder((1, 1));
+        await _payments.PayAsync(order1.Id, ValidCard, "shared-key");
+
+        await Assert.ThrowsAsync<BusinessRuleException>(() => _payments.PayAsync(order2.Id, ValidCard, "shared-key"));
+    }
+
+    [Fact]
+    public async Task Paid_order_cannot_be_paid_again()
+    {
+        var order = await CreateOrder((1, 1));
+        await _payments.PayAsync(order.Id, ValidCard, "key-1");
+
+        await Assert.ThrowsAsync<BusinessRuleException>(() => _payments.PayAsync(order.Id, ValidCard, "key-2"));
+        Assert.Equal(1, _provider.ChargeCount);
+    }
+
+    [Fact]
+    public async Task Concurrency_conflict_after_charge_refunds_the_payment()
+    {
+        var order = await CreateOrder((1, 1));
+        _store.FailNextSaveWithConcurrency = true;
+
+        var ex = await Assert.ThrowsAsync<BusinessRuleException>(() => _payments.PayAsync(order.Id, ValidCard, "key-1"));
+
+        Assert.Contains("iade", ex.Message);
+        Assert.Single(_provider.Refunded);
+    }
+
+    [Fact]
+    public async Task Stock_sold_out_before_payment_is_not_charged()
+    {
+        var order = await CreateOrder((2, 1));
+        _store.Products.Single(p => p.Id == 2).Stock = 0; // başka biri son ürünü aldı
+
+        await Assert.ThrowsAsync<BusinessRuleException>(() => _payments.PayAsync(order.Id, ValidCard, "key-1"));
+        Assert.Equal(0, _provider.ChargeCount);
+    }
+
+    [Fact]
+    public async Task Invalid_card_number_is_rejected_before_charge()
+    {
+        var order = await CreateOrder((1, 1));
+        var badCard = ValidCard with { CardNumber = "1234" };
+
+        await Assert.ThrowsAsync<BusinessRuleException>(() => _payments.PayAsync(order.Id, badCard, "key-1"));
+        Assert.Equal(0, _provider.ChargeCount);
+    }
+
+    [Fact]
+    public async Task Product_list_is_served_from_cache_and_invalidated_on_create()
+    {
+        await _productService.GetActiveAsync();           // DB → cache
+        await _productService.GetActiveAsync();           // cache
+        Assert.Equal(1, _cache.Hits);
+
+        await _productService.CreateAsync(new CreateProductRequest("Monitör", 1000m, 2));
+        var list = await _productService.GetActiveAsync(); // cache temizlendi → DB
+
+        Assert.Equal(3, list.Count);
+        Assert.Equal(1, _cache.Hits);
+    }
+
+    [Fact]
+    public async Task Successful_payment_invalidates_product_cache_so_stock_is_fresh()
+    {
+        var before = await _productService.GetActiveAsync(); // DB → cache
+        Assert.Equal(5, before.Single(p => p.Id == 1).Stock);
+
+        var order = await CreateOrder((1, 2));
+        await _payments.PayAsync(order.Id, ValidCard, "key-1");
+
+        var after = await _productService.GetActiveAsync();  // cache temizlenmiş olmalı → DB
+        Assert.Equal(3, after.Single(p => p.Id == 1).Stock);
+    }
+}

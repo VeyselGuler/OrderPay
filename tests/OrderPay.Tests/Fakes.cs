@@ -1,0 +1,139 @@
+using OrderPay.Core.Entities;
+using OrderPay.Core.Exceptions;
+using OrderPay.Core.Interfaces;
+
+namespace OrderPay.Tests;
+
+/// <summary>Veritabanı olmadan servisleri test etmek için basit bellek içi sahte nesneler.</summary>
+public class FakeStore
+{
+    public List<Product> Products { get; } = new();
+    public List<Order> Orders { get; } = new();
+    public List<PaymentTransaction> Payments { get; } = new();
+    public int SaveCount { get; set; }
+
+    /// <summary>true ise bir sonraki SaveChanges eşzamanlılık hatası fırlatır.</summary>
+    public bool FailNextSaveWithConcurrency { get; set; }
+}
+
+public class FakeProductRepository : IProductRepository
+{
+    private readonly FakeStore _s;
+    public FakeProductRepository(FakeStore s) => _s = s;
+
+    public Task<List<Product>> GetActiveAsync(CancellationToken ct = default) =>
+        Task.FromResult(_s.Products.Where(p => p.IsActive).ToList());
+
+    public Task<Product?> GetByIdAsync(int id, CancellationToken ct = default) =>
+        Task.FromResult(_s.Products.FirstOrDefault(p => p.Id == id));
+
+    public Task<List<Product>> GetByIdsAsync(IEnumerable<int> ids, CancellationToken ct = default) =>
+        Task.FromResult(_s.Products.Where(p => ids.Contains(p.Id)).ToList());
+
+    public Task AddAsync(Product product, CancellationToken ct = default)
+    {
+        product.Id = _s.Products.Count == 0 ? 1 : _s.Products.Max(p => p.Id) + 1;
+        _s.Products.Add(product);
+        return Task.CompletedTask;
+    }
+}
+
+public class FakeOrderRepository : IOrderRepository
+{
+    private readonly FakeStore _s;
+    public FakeOrderRepository(FakeStore s) => _s = s;
+
+    public Task<Order?> GetByIdWithDetailsAsync(int id, CancellationToken ct = default) =>
+        Task.FromResult(_s.Orders.FirstOrDefault(o => o.Id == id));
+
+    public Task<List<Order>> GetPagedAsync(int page, int pageSize, CancellationToken ct = default) =>
+        Task.FromResult(_s.Orders.Skip((page - 1) * pageSize).Take(pageSize).ToList());
+
+    public Task AddAsync(Order order, CancellationToken ct = default)
+    {
+        order.Id = _s.Orders.Count + 1;
+        _s.Orders.Add(order);
+        return Task.CompletedTask;
+    }
+}
+
+public class FakePaymentRepository : IPaymentTransactionRepository
+{
+    private readonly FakeStore _s;
+    public FakePaymentRepository(FakeStore s) => _s = s;
+
+    public Task<PaymentTransaction?> GetByIdempotencyKeyAsync(string key, CancellationToken ct = default) =>
+        Task.FromResult(_s.Payments.FirstOrDefault(p => p.IdempotencyKey == key));
+
+    public Task AddAsync(PaymentTransaction transaction, CancellationToken ct = default)
+    {
+        _s.Payments.Add(transaction);
+        return Task.CompletedTask;
+    }
+}
+
+public class FakeUnitOfWork : IUnitOfWork
+{
+    private readonly FakeStore _s;
+    public FakeUnitOfWork(FakeStore s) => _s = s;
+
+    public Task SaveChangesAsync(CancellationToken ct = default)
+    {
+        if (_s.FailNextSaveWithConcurrency)
+        {
+            _s.FailNextSaveWithConcurrency = false;
+            throw new ConcurrencyException("Eşzamanlı güncelleme (test).");
+        }
+        _s.SaveCount++;
+        return Task.CompletedTask;
+    }
+
+    public Task ExecuteInTransactionAsync(Func<Task> work, CancellationToken ct = default) => work();
+}
+
+public class StubPaymentProvider : IPaymentProvider
+{
+    public bool NextChargeSucceeds { get; set; } = true;
+    public int ChargeCount { get; private set; }
+    public List<string> Refunded { get; } = new();
+
+    public string Name => "Stub";
+
+    public Task<ChargeResult> ChargeAsync(ChargeRequest request, CancellationToken ct = default)
+    {
+        ChargeCount++;
+        return Task.FromResult(NextChargeSucceeds
+            ? new ChargeResult(true, $"PAY-{ChargeCount}", null)
+            : new ChargeResult(false, null, "Yetersiz bakiye."));
+    }
+
+    public Task<bool> RefundAsync(string providerPaymentId, decimal amount, CancellationToken ct = default)
+    {
+        Refunded.Add(providerPaymentId);
+        return Task.FromResult(true);
+    }
+}
+
+public class FakeCache : ICacheService
+{
+    private readonly Dictionary<string, object?> _data = new();
+    public int Hits { get; private set; }
+
+    public Task<T?> GetAsync<T>(string key, CancellationToken ct = default)
+    {
+        if (_data.TryGetValue(key, out var v)) { Hits++; return Task.FromResult((T?)v); }
+        return Task.FromResult(default(T));
+    }
+
+    public Task SetAsync<T>(string key, T value, TimeSpan ttl, CancellationToken ct = default)
+    {
+        _data[key] = value;
+        return Task.CompletedTask;
+    }
+
+    public Task RemoveAsync(string key, CancellationToken ct = default)
+    {
+        _data.Remove(key);
+        return Task.CompletedTask;
+    }
+}

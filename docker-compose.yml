@@ -1,0 +1,32 @@
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64   # Apple Silicon (M1/M2/M3) Mac'lerde Rosetta ile çalışır
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "OrderPay!2026"
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqldata:/var/opt/mssql
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  api:
+    build: .
+    depends_on:
+      - sqlserver
+      - redis
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Default: "Server=sqlserver,1433;Database=OrderPay;User Id=sa;Password=OrderPay!2026;TrustServerCertificate=True"
+      ConnectionStrings__Redis: "redis:6379"
+      Payment__Provider: "Fake"
+    ports:
+      - "8080:8080"
+
+volumes:
+  sqldata:

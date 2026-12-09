@@ -1,0 +1,21 @@
+using OrderPay.Core.Enums;
+
+namespace OrderPay.Core.Entities;
+
+public class Order
+{
+    public int Id { get; set; }
+    public string OrderNumber { get; set; } = string.Empty;
+    public string CustomerEmail { get; set; } = string.Empty;
+    public OrderStatus Status { get; set; } = OrderStatus.Pending;
+    public decimal TotalAmount { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? PaidAt { get; set; }
+
+    public List<OrderItem> Items { get; set; } = new();
+    public List<PaymentTransaction> Payments { get; set; } = new();
+
+    public byte[] RowVersion { get; set; } = Array.Empty<byte>();
+
+    public bool CanBePaid => Status is OrderStatus.Pending or OrderStatus.PaymentFailed;
+}

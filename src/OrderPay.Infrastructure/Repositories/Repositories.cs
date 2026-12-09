@@ -1,0 +1,59 @@
+using Microsoft.EntityFrameworkCore;
+using OrderPay.Core.Entities;
+using OrderPay.Core.Interfaces;
+using OrderPay.Infrastructure.Data;
+
+namespace OrderPay.Infrastructure.Repositories;
+
+public class ProductRepository : IProductRepository
+{
+    private readonly AppDbContext _db;
+    public ProductRepository(AppDbContext db) => _db = db;
+
+    public Task<List<Product>> GetActiveAsync(CancellationToken ct = default) =>
+        _db.Products.AsNoTracking().Where(p => p.IsActive).OrderBy(p => p.Name).ToListAsync(ct);
+
+    public Task<Product?> GetByIdAsync(int id, CancellationToken ct = default) =>
+        _db.Products.FirstOrDefaultAsync(p => p.Id == id, ct);
+
+    public Task<List<Product>> GetByIdsAsync(IEnumerable<int> ids, CancellationToken ct = default)
+    {
+        var idList = ids.Distinct().ToList();
+        return _db.Products.Where(p => idList.Contains(p.Id)).ToListAsync(ct);
+    }
+
+    public async Task AddAsync(Product product, CancellationToken ct = default) =>
+        await _db.Products.AddAsync(product, ct);
+}
+
+public class OrderRepository : IOrderRepository
+{
+    private readonly AppDbContext _db;
+    public OrderRepository(AppDbContext db) => _db = db;
+
+    public Task<Order?> GetByIdWithDetailsAsync(int id, CancellationToken ct = default) =>
+        _db.Orders.Include(o => o.Items).Include(o => o.Payments).FirstOrDefaultAsync(o => o.Id == id, ct);
+
+    public Task<List<Order>> GetPagedAsync(int page, int pageSize, CancellationToken ct = default) =>
+        _db.Orders.AsNoTracking()
+            .Include(o => o.Items)
+            .OrderByDescending(o => o.CreatedAt)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(ct);
+
+    public async Task AddAsync(Order order, CancellationToken ct = default) =>
+        await _db.Orders.AddAsync(order, ct);
+}
+
+public class PaymentTransactionRepository : IPaymentTransactionRepository
+{
+    private readonly AppDbContext _db;
+    public PaymentTransactionRepository(AppDbContext db) => _db = db;
+
+    public Task<PaymentTransaction?> GetByIdempotencyKeyAsync(string key, CancellationToken ct = default) =>
+        _db.PaymentTransactions.AsNoTracking().FirstOrDefaultAsync(p => p.IdempotencyKey == key, ct);
+
+    public async Task AddAsync(PaymentTransaction transaction, CancellationToken ct = default) =>
+        await _db.PaymentTransactions.AddAsync(transaction, ct);
+}
