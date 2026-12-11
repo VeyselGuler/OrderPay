@@ -1,3 +1,4 @@
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using OrderPay.Core.Exceptions;
 using OrderPay.Core.Interfaces;
@@ -20,6 +21,29 @@ public class UnitOfWork : IUnitOfWork
         {
             // RowVersion uyuşmadı: kayıt biz okuduktan sonra başka bir istek tarafından değiştirildi.
             throw new ConcurrencyException("Kayıt başka bir işlem tarafından güncellendi, lütfen tekrar deneyin.");
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2601 or 2627 })
+        {
+            // 2601/2627: SQL Server unique index / unique constraint ihlali.
+            throw new DuplicateKeyException("Bu kayıt zaten mevcut.");
+        }
+    }
+
+    public void DiscardChanges()
+    {
+        foreach (var entry in _db.ChangeTracker.Entries().ToList())
+        {
+            switch (entry.State)
+            {
+                case EntityState.Added:
+                    entry.State = EntityState.Detached;
+                    break;
+                case EntityState.Modified:
+                case EntityState.Deleted:
+                    entry.CurrentValues.SetValues(entry.OriginalValues);
+                    entry.State = EntityState.Unchanged;
+                    break;
+            }
         }
     }
 

@@ -29,4 +29,10 @@ public interface IUnitOfWork
 
     /// <summary>Verilen işi tek bir veritabanı transaction'ı içinde çalıştırır; hata olursa hepsi geri alınır.</summary>
     Task ExecuteInTransactionAsync(Func<Task> work, CancellationToken ct = default);
+
+    /// <summary>
+    /// Kaydedilmemiş tüm değişiklikleri geri alır. Transaction rollback olduktan sonra
+    /// bellekteki nesneler hâlâ "değişti" görünür; sonraki SaveChanges onları yanlışlıkla yazmasın diye kullanılır.
+    /// </summary>
+    void DiscardChanges();
 }

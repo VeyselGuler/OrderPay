@@ -60,6 +60,16 @@ Sipariş durumları: `Pending` (ödeme bekliyor) → `Paid` (ödendi) veya `Paym
 Aynı isteği **aynı key** (`odeme-1`) ile bir daha gönder → 200 ama `isReplay: true` ve aynı `providerPaymentId`. Para ikinci kez çekilmedi, stok tekrar düşmedi.
 Mülakat cümlesi: "Kullanıcı butona iki kez basarsa ya da ağ koparsa ve istemci isteği tekrar gönderirse müşteriden iki kez para çekilmesin diye."
 
+**Aynı anda gelen istekler:** Sadece "bu key daha önce kullanılmış mı?" diye bakmak yetmez; iki istek aynı milisaniyede bakarsa ikisi de "hayır" görür ve ikisi de karttan para çeker. Bu yüzden API, karta gitmeden ÖNCE key'i `Processing` durumunda bir ödeme kaydıyla rezerve eder. `IdempotencyKey` üzerindeki unique index aynı key'le ikinci kaydı engeller, yani yarışı veritabanı çözer. Geç kalan istek karta hiç gitmez, `409 "şu anda işleniyor"` alır. İlk istek bitince aynı key'le gelen istek normal şekilde `isReplay: true` döner.
+
+Denemek için (terminalde, aynı key'le 5 istek aynı anda):
+```bash
+for i in 1 2 3 4 5; do curl -s -o /dev/null -w "%{http_code}\n" -X POST http://localhost:5080/api/orders/1/payments \
+  -H 'Content-Type: application/json' -H 'Idempotency-Key: yaris-1' \
+  -d '{"cardHolderName":"X","cardNumber":"5528790000000008","expireMonth":"12","expireYear":"2030","cvc":"123"}' & done; wait
+```
+Beklenen: bir tane `200`, dört tane `409`. Stok sadece bir kez düşer.
+
 ### 3. Başarısız ödeme ve tekrar deneme
 1. Yeni sipariş oluştur.
 2. Yetersiz bakiye kartıyla öde (key: `odeme-2a`) → 402, `orderStatus: "PaymentFailed"`.
@@ -71,6 +81,7 @@ Mülakat cümlesi: "Kullanıcı butona iki kez basarsa ya da ağ koparsa ve iste
 | Ödenmiş siparişi yeni key ile tekrar öde | 400 "Bu sipariş ödenemez. Durum: Paid" |
 | Bir siparişte kullandığın key'i başka siparişte kullan | 400 "başka bir sipariş için kullanılmış" |
 | Idempotency-Key boş | 400 |
+| Aynı key'le ilk istek bitmeden ikinci istek | 409 "şu anda işleniyor" |
 | USB-C Hub'dan (id 4) 10 adet sipariş | 400 "yeterli stok yok. Mevcut: 3" |
 | `productId: 999` | 404 |
 | `quantity: 0` | 400 |

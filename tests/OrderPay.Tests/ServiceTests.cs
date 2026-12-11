@@ -144,12 +144,70 @@ public class ServiceTests
     public async Task Concurrency_conflict_after_charge_refunds_the_payment()
     {
         var order = await CreateOrder((1, 1));
-        _store.FailNextSaveWithConcurrency = true;
+        // Kart çekilirken başka bir istek aynı ürünün stoğunu değiştirdi → sonucu kaydederken çakışma.
+        _provider.OnCharge = () => { _store.FailNextSaveWithConcurrency = true; return Task.CompletedTask; };
 
         var ex = await Assert.ThrowsAsync<BusinessRuleException>(() => _payments.PayAsync(order.Id, ValidCard, "key-1"));
 
         Assert.Contains("iade", ex.Message);
         Assert.Single(_provider.Refunded);
+        Assert.Equal(PaymentStatus.Refunded, _store.Payments.Single().Status);
+    }
+
+    [Fact]
+    public async Task Same_key_arriving_while_first_payment_is_processing_is_rejected_without_charging()
+    {
+        var order = await CreateOrder((1, 1));
+        Exception? secondError = null;
+
+        // İlk istek karttan para çekerken (cevap gelmeden) aynı anahtarla ikinci istek geliyor: çift tıklama.
+        _provider.OnCharge = async () =>
+            secondError = await Record.ExceptionAsync(() => _payments.PayAsync(order.Id, ValidCard, "same-key"));
+
+        var first = await _payments.PayAsync(order.Id, ValidCard, "same-key");
+
+        Assert.True(first.IsSuccess);
+        Assert.IsType<ConcurrencyException>(secondError);
+        Assert.Equal(1, _provider.ChargeCount);
+        Assert.Empty(_provider.Refunded);
+        Assert.Equal(4, _store.Products.Single(p => p.Id == 1).Stock);
+    }
+
+    [Fact]
+    public async Task Same_key_race_is_caught_by_unique_key_before_charging()
+    {
+        var order = await CreateOrder((1, 1));
+        Exception? secondError = null;
+
+        // İkinci istek, kontrol anında ilk isteğin kaydını göremedi (ikisi aynı milisaniyede kontrol etti).
+        // Kayıt atarken unique index'e takılmalı ve karta hiç gitmemeli.
+        _provider.OnCharge = async () =>
+        {
+            _store.MissNextIdempotencyLookup = true;
+            secondError = await Record.ExceptionAsync(() => _payments.PayAsync(order.Id, ValidCard, "same-key"));
+        };
+
+        var first = await _payments.PayAsync(order.Id, ValidCard, "same-key");
+
+        Assert.True(first.IsSuccess);
+        Assert.IsType<ConcurrencyException>(secondError);
+        Assert.Equal(1, _provider.ChargeCount);
+        Assert.Single(_store.Payments);
+    }
+
+    [Fact]
+    public async Task Provider_outage_closes_the_attempt_so_order_can_be_paid_with_new_key()
+    {
+        var order = await CreateOrder((1, 1));
+        _provider.ThrowOnCharge = true;
+
+        await Assert.ThrowsAsync<BusinessRuleException>(() => _payments.PayAsync(order.Id, ValidCard, "key-1"));
+        Assert.Equal(PaymentStatus.Failed, _store.Payments.Single().Status);
+
+        _provider.ThrowOnCharge = false;
+        var retry = await _payments.PayAsync(order.Id, ValidCard, "key-2");
+
+        Assert.True(retry.IsSuccess);
     }
 
     [Fact]

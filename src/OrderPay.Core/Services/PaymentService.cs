@@ -8,12 +8,14 @@ namespace OrderPay.Core.Services;
 
 /// <summary>
 /// Sipariş ödeme akışı:
-/// 1. Idempotency: aynı anahtarla gelen tekrar istek yeniden ödeme çekmez, ilk sonucu döner.
+/// 1. Idempotency: aynı anahtarla daha önce tamamlanmış istek varsa yeniden ödeme çekilmez, ilk sonuç döner.
 /// 2. Sipariş ödenebilir durumda mı ve stok yeterli mi kontrol edilir (ödeme çekmeden önce).
-/// 3. Ödeme sağlayıcısından tahsilat yapılır (veritabanı transaction'ı DIŞINDA, çünkü dış servis yavaş olabilir).
-/// 4. Sonuç tek bir transaction içinde işlenir: başarılıysa stok düşülür ve sipariş "Paid" olur,
-///    başarısızsa sipariş "PaymentFailed" olur. Her iki durumda da ödeme kaydı tutulur.
-/// 5. Ödeme alındıktan sonra stok yetmezse veya eşzamanlı güncelleme olursa ödeme iade edilir,
+/// 3. Anahtar REZERVE edilir: "Processing" durumunda bir ödeme kaydı veritabanına yazılır. IdempotencyKey üzerindeki
+///    unique index sayesinde aynı anahtarla aynı anda gelen ikinci istek bu adımda düşer ve karta hiç gitmez.
+/// 4. Ödeme sağlayıcısından tahsilat yapılır (veritabanı transaction'ı DIŞINDA, çünkü dış servis yavaş olabilir).
+/// 5. Sonuç tek bir transaction içinde işlenir: başarılıysa stok düşülür ve sipariş "Paid" olur,
+///    başarısızsa sipariş "PaymentFailed" olur. Rezerve edilen kayıt sonuçla güncellenir.
+/// 6. Ödeme alındıktan sonra stok yetmezse veya eşzamanlı güncelleme olursa ödeme iade edilir,
 ///    böylece müşteri parası ürünsüz kalmaz.
 /// </summary>
 public class PaymentService
@@ -50,14 +52,7 @@ public class PaymentService
         // 1) Daha önce aynı anahtarla işlem yapıldıysa sonucu tekrar dön.
         var previous = await _payments.GetByIdempotencyKeyAsync(idempotencyKey, ct);
         if (previous is not null)
-        {
-            if (previous.OrderId != orderId)
-                throw new BusinessRuleException("Bu Idempotency-Key başka bir sipariş için kullanılmış.");
-
-            var prevOrder = await _orders.GetByIdWithDetailsAsync(orderId, ct)
-                            ?? throw new NotFoundException($"Sipariş bulunamadı: {orderId}");
-            return ToResult(previous, prevOrder, isReplay: true);
-        }
+            return await ReplayAsync(previous, orderId, ct);
 
         // 2) Ön kontroller
         var order = await _orders.GetByIdWithDetailsAsync(orderId, ct)
@@ -71,24 +66,52 @@ public class PaymentService
         var products = await _products.GetByIdsAsync(order.Items.Select(i => i.ProductId), ct);
         EnsureStock(order, products);
 
-        // 3) Tahsilat
+        // 3) Anahtarı rezerve et. Kontrol (1) ile kayıt arasında başka bir istek araya girebilir;
+        //    bu yarışı uygulama kodu değil, veritabanındaki unique index çözer.
         var card = new CardInfo(request.CardHolderName, request.CardNumber, request.ExpireMonth, request.ExpireYear, request.Cvc);
-        var charge = await _provider.ChargeAsync(
-            new ChargeRequest(order.OrderNumber, order.TotalAmount, order.CustomerEmail, card), ct);
-
         var transaction = new PaymentTransaction
         {
             OrderId = order.Id,
             IdempotencyKey = idempotencyKey,
             Provider = _provider.Name,
-            ProviderPaymentId = charge.ProviderPaymentId,
             Amount = order.TotalAmount,
-            Status = charge.IsSuccess ? PaymentStatus.Success : PaymentStatus.Failed,
-            ErrorMessage = charge.ErrorMessage,
+            Status = PaymentStatus.Processing,
             CardLastFour = card.LastFour
         };
 
-        // 4) Sonucu tek transaction içinde kaydet
+        try
+        {
+            await _payments.AddAsync(transaction, ct);
+            await _uow.SaveChangesAsync(ct);
+        }
+        catch (DuplicateKeyException)
+        {
+            throw new ConcurrencyException("Aynı Idempotency-Key ile gönderilen ödeme şu anda işleniyor.");
+        }
+
+        // 4) Tahsilat
+        ChargeResult charge;
+        try
+        {
+            charge = await _provider.ChargeAsync(
+                new ChargeRequest(order.OrderNumber, order.TotalAmount, order.CustomerEmail, card), ct);
+        }
+        catch (Exception ex)
+        {
+            // Sağlayıcıya ulaşılamadı. Kayıt "Processing"te kalırsa bu anahtar sonsuza kadar kilitli kalır;
+            // başarısız olarak kapatıyoruz ki istemci yeni anahtarla tekrar deneyebilsin.
+            transaction.Status = PaymentStatus.Failed;
+            transaction.ErrorMessage = "Ödeme sağlayıcısına ulaşılamadı.";
+            await _uow.SaveChangesAsync(CancellationToken.None);
+            if (ex is OperationCanceledException) throw;
+            throw new BusinessRuleException("Ödeme sağlayıcısına ulaşılamadı, lütfen tekrar deneyin.");
+        }
+
+        transaction.ProviderPaymentId = charge.ProviderPaymentId;
+        transaction.ErrorMessage = charge.ErrorMessage;
+        transaction.Status = charge.IsSuccess ? PaymentStatus.Success : PaymentStatus.Failed;
+
+        // 5) Sonucu tek transaction içinde kaydet
         try
         {
             await _uow.ExecuteInTransactionAsync(async () =>
@@ -111,24 +134,47 @@ public class PaymentService
                     order.Status = OrderStatus.PaymentFailed;
                 }
 
-                await _payments.AddAsync(transaction, ct);
                 await _uow.SaveChangesAsync(ct);
             }, ct);
         }
         catch (Exception ex) when (charge.IsSuccess && ex is BusinessRuleException or ConcurrencyException)
         {
-            // 5) Para çekildi ama sipariş tamamlanamadı → iade et.
-            await _provider.RefundAsync(charge.ProviderPaymentId!, order.TotalAmount, ct);
+            // 6) Para çekildi ama sipariş tamamlanamadı → iade et.
+            //    Transaction geri alındı ama bellekteki stok/sipariş değişiklikleri duruyor; onları atıp
+            //    sadece ödeme kaydını "Refunded" olarak kapatıyoruz.
+            await _provider.RefundAsync(charge.ProviderPaymentId!, order.TotalAmount, CancellationToken.None);
+
+            _uow.DiscardChanges();
+            transaction.Status = PaymentStatus.Refunded;
+            transaction.ProviderPaymentId = charge.ProviderPaymentId;
+            transaction.ErrorMessage = $"İade edildi: {ex.Message}";
+            await _uow.SaveChangesAsync(CancellationToken.None);
+
             throw new BusinessRuleException(
                 $"Ödeme alındı ancak stok tükendiği için iade edildi. Detay: {ex.Message}");
         }
 
-        // 6) Stok değişti → ürün listesi cache'i artık bayat. Commit'ten SONRA temizlenir,
+        // 7) Stok değişti → ürün listesi cache'i artık bayat. Commit'ten SONRA temizlenir,
         //    böylece transaction geri alınırsa cache boşuna silinmez.
         if (charge.IsSuccess)
             await _cache.RemoveAsync(ProductService.ActiveProductsCacheKey, ct);
 
         return ToResult(transaction, order, isReplay: false);
+    }
+
+    private async Task<PaymentResultDto> ReplayAsync(PaymentTransaction previous, int orderId, CancellationToken ct)
+    {
+        if (previous.OrderId != orderId)
+            throw new BusinessRuleException("Bu Idempotency-Key başka bir sipariş için kullanılmış.");
+
+        // İlk istek henüz bitmedi (ör. çift tıklamanın ikinci isteği). Sonucu bilmiyoruz; ikinci kez para çekmek
+        // yerine 409 dönüyoruz, istemci birazdan siparişin durumuna bakabilir.
+        if (previous.Status == PaymentStatus.Processing)
+            throw new ConcurrencyException("Aynı Idempotency-Key ile gönderilen ödeme şu anda işleniyor.");
+
+        var order = await _orders.GetByIdWithDetailsAsync(orderId, ct)
+                    ?? throw new NotFoundException($"Sipariş bulunamadı: {orderId}");
+        return ToResult(previous, order, isReplay: true);
     }
 
     private static void EnsureStock(Order order, List<Product> products)

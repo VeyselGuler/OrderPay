@@ -14,6 +14,12 @@ public class FakeStore
 
     /// <summary>true ise bir sonraki SaveChanges eşzamanlılık hatası fırlatır.</summary>
     public bool FailNextSaveWithConcurrency { get; set; }
+
+    /// <summary>
+    /// true ise Idempotency-Key araması bir kez "bulunamadı" der. İki isteğin aynı anda kontrol edip
+    /// ikisinin de kaydı göremediği yarış durumunu taklit eder.
+    /// </summary>
+    public bool MissNextIdempotencyLookup { get; set; }
 }
 
 public class FakeProductRepository : IProductRepository
@@ -62,11 +68,21 @@ public class FakePaymentRepository : IPaymentTransactionRepository
     private readonly FakeStore _s;
     public FakePaymentRepository(FakeStore s) => _s = s;
 
-    public Task<PaymentTransaction?> GetByIdempotencyKeyAsync(string key, CancellationToken ct = default) =>
-        Task.FromResult(_s.Payments.FirstOrDefault(p => p.IdempotencyKey == key));
+    public Task<PaymentTransaction?> GetByIdempotencyKeyAsync(string key, CancellationToken ct = default)
+    {
+        if (_s.MissNextIdempotencyLookup)
+        {
+            _s.MissNextIdempotencyLookup = false;
+            return Task.FromResult<PaymentTransaction?>(null);
+        }
+        return Task.FromResult(_s.Payments.FirstOrDefault(p => p.IdempotencyKey == key));
+    }
 
     public Task AddAsync(PaymentTransaction transaction, CancellationToken ct = default)
     {
+        // Gerçek veritabanındaki unique index'in yerine geçer.
+        if (_s.Payments.Any(p => p.IdempotencyKey == transaction.IdempotencyKey))
+            throw new DuplicateKeyException("Bu kayıt zaten mevcut.");
         _s.Payments.Add(transaction);
         return Task.CompletedTask;
     }
@@ -89,6 +105,8 @@ public class FakeUnitOfWork : IUnitOfWork
     }
 
     public Task ExecuteInTransactionAsync(Func<Task> work, CancellationToken ct = default) => work();
+
+    public void DiscardChanges() { }
 }
 
 public class StubPaymentProvider : IPaymentProvider
@@ -97,14 +115,29 @@ public class StubPaymentProvider : IPaymentProvider
     public int ChargeCount { get; private set; }
     public List<string> Refunded { get; } = new();
 
+    /// <summary>Tahsilat sırasında çalışır; "ödeme sürerken başka bir şey oldu" senaryoları için.</summary>
+    public Func<Task>? OnCharge { get; set; }
+
+    /// <summary>true ise sağlayıcıya ulaşılamıyormuş gibi istisna fırlatır.</summary>
+    public bool ThrowOnCharge { get; set; }
+
     public string Name => "Stub";
 
-    public Task<ChargeResult> ChargeAsync(ChargeRequest request, CancellationToken ct = default)
+    public async Task<ChargeResult> ChargeAsync(ChargeRequest request, CancellationToken ct = default)
     {
         ChargeCount++;
-        return Task.FromResult(NextChargeSucceeds
+        if (ThrowOnCharge)
+            throw new HttpRequestException("Sağlayıcı cevap vermedi (test).");
+
+        if (OnCharge is { } hook)
+        {
+            OnCharge = null; // sadece ilk tahsilatta çalışsın
+            await hook();
+        }
+
+        return NextChargeSucceeds
             ? new ChargeResult(true, $"PAY-{ChargeCount}", null)
-            : new ChargeResult(false, null, "Yetersiz bakiye."));
+            : new ChargeResult(false, null, "Yetersiz bakiye.");
     }
 
     public Task<bool> RefundAsync(string providerPaymentId, decimal amount, CancellationToken ct = default)

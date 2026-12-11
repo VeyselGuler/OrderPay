@@ -10,14 +10,14 @@ ve **ödeme alınıp sipariş tamamlanamazsa otomatik iade**.
 ## Özellikler
 
 - **Katmanlı mimari (N-Tier):** `Core` (iş kuralları, dış bağımlılık yok) → `Infrastructure` (EF Core, Redis, ödeme sağlayıcıları) → `Api`
-- **Idempotent ödeme:** `Idempotency-Key` başlığı ile aynı istek tekrar gelirse ikinci kez para çekilmez, ilk sonuç döner. Veritabanında unique index ile de garanti altında.
+- **Idempotent ödeme:** `Idempotency-Key` başlığı ile aynı istek tekrar gelirse ikinci kez para çekilmez, ilk sonuç döner. Key, karta gitmeden önce `Processing` kaydıyla rezerve edilir ve unique index sayesinde aynı anda gelen ikinci istek karta hiç ulaşmadan 409 alır.
 - **Stok tutarlılığı:** Ödemeden önce ve sonra stok kontrolü, `RowVersion` ile optimistic concurrency. Ödeme alındıktan sonra stok tükenirse ödeme **otomatik iade** edilir.
 - **Ödeme sağlayıcı soyutlaması:** `IPaymentProvider` arayüzü. `Fake` (internet gerektirmez) ve **iyzico sandbox** (IYZWSv2 HMAC-SHA256 imzalama, SDK'sız) uygulamaları var. PayTR veya banka sanal POS'u aynı arayüzle eklenebilir.
 - **Fiyat güvenliği:** Sipariş tutarı istemciden alınmaz, her zaman veritabanındaki fiyattan hesaplanır.
 - **Redis cache (Cache-Aside):** Ürün listesi Redis'te tutulur, ürün eklenince geçersiz kılınır. Redis yoksa bellek içi cache'e düşer; cache hatası uygulamayı durdurmaz.
 - **JWT kimlik doğrulama:** Ürün ekleme ve sipariş listeleme sadece Admin rolüne açık.
 - **Merkezi hata yönetimi:** Tüm hatalar RFC 7807 `ProblemDetails` formatında döner (404 / 400 / 409 / 500).
-- **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (14 test).
+- **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (17 test).
 - **Docker Compose:** API + SQL Server + Redis tek komutla ayağa kalkar.
 
 ## Ödeme akışı

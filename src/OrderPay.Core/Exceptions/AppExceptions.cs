@@ -12,6 +12,15 @@ public class BusinessRuleException : Exception
     public BusinessRuleException(string message) : base(message) { }
 }
 
+/// <summary>
+/// Benzersiz olması gereken bir değer (ör. Idempotency-Key) veritabanında zaten var.
+/// Altyapı katmanı, veritabanının unique index hatasını bu istisnaya çevirir.
+/// </summary>
+public class DuplicateKeyException : Exception
+{
+    public DuplicateKeyException(string message) : base(message) { }
+}
+
 /// <summary>Aynı kayıt eşzamanlı olarak başka bir istek tarafından değiştirildi (HTTP 409).</summary>
 public class ConcurrencyException : Exception
 {
