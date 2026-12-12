@@ -15,9 +15,11 @@ ve **ödeme alınıp sipariş tamamlanamazsa otomatik iade**.
 - **Ödeme sağlayıcı soyutlaması:** `IPaymentProvider` arayüzü. `Fake` (internet gerektirmez) ve **iyzico sandbox** (IYZWSv2 HMAC-SHA256 imzalama, SDK'sız) uygulamaları var. PayTR veya banka sanal POS'u aynı arayüzle eklenebilir.
 - **Fiyat güvenliği:** Sipariş tutarı istemciden alınmaz, her zaman veritabanındaki fiyattan hesaplanır.
 - **Redis cache (Cache-Aside):** Ürün listesi Redis'te tutulur, ürün eklenince geçersiz kılınır. Redis yoksa bellek içi cache'e düşer; cache hatası uygulamayı durdurmaz.
+- **Ürün kataloğu:** Kategori, açıklama, görsel; Türkçe karakterden bağımsız arama ("monitor" → "Monitör"), kategori filtresi ve fiyata göre sıralama.
+- **EF Core migration'ları:** Şema veri kaybetmeden büyür. `EnsureCreated` ile oluşmuş eski veritabanları ilk açılışta baseline alınarak yükseltilir.
 - **JWT kimlik doğrulama:** Ürün ekleme ve sipariş listeleme sadece Admin rolüne açık.
 - **Merkezi hata yönetimi:** Tüm hatalar RFC 7807 `ProblemDetails` formatında döner (404 / 400 / 409 / 500).
-- **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (17 test).
+- **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (24 test).
 - **Docker Compose:** API + SQL Server + Redis tek komutla ayağa kalkar.
 
 ## Ödeme akışı
@@ -55,7 +57,7 @@ Swagger: http://localhost:8080/swagger
 2. `src/OrderPay.Api` projesini çalıştır → http://localhost:5080/swagger
 3. Örnek istekler: `src/OrderPay.Api/OrderPay.Api.http`
 
-Veritabanı ilk açılışta otomatik oluşturulur ve örnek ürünler eklenir.
+Veritabanı ilk açılışta migration'larla otomatik oluşturulur ve örnek ürünler eklenir.
 
 ### Testler
 
@@ -93,5 +95,7 @@ C# · .NET 8 · ASP.NET Core Web API · Entity Framework Core · SQL Server · R
 ## Notlar
 
 - Admin kullanıcısı demo amaçlı `appsettings.json` içinde. Gerçek projede ASP.NET Identity ve hash'lenmiş şifre kullanılır, gizli anahtarlar ortam değişkeninden veya Key Vault'tan okunur.
-- Veritabanı `EnsureCreated` ile oluşturuluyor. Üretim için `dotnet ef migrations add Initial` ile migration'a geçilir.
+- Migration'lar uygulama açılışında çalışır. Birden fazla sunucuya çıkıldığında bu adım deploy sürecine taşınmalı.
+- Yeni migration: `dotnet ef migrations add <Ad> -p src/OrderPay.Infrastructure -s src/OrderPay.Api -o Data/Migrations`
+- Sıradaki adımlar: [docs/YOL-HARITASI.md](docs/YOL-HARITASI.md)
 - Kart bilgisi veritabanına kaydedilmez, sadece son 4 hane tutulur.
