@@ -17,6 +17,9 @@ public class AppDbContext : DbContext
         b.Entity<Product>(e =>
         {
             e.Property(p => p.Name).HasMaxLength(200).IsRequired();
+            e.Property(p => p.Description).HasMaxLength(2000).IsRequired();
+            e.Property(p => p.Category).HasMaxLength(60).IsRequired().HasDefaultValue(Product.DefaultCategory);
+            e.Property(p => p.ImageUrl).HasMaxLength(500);
             e.Property(p => p.Price).HasPrecision(18, 2);
             e.Property(p => p.RowVersion).IsRowVersion();
             e.HasIndex(p => p.IsActive);

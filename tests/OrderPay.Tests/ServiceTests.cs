@@ -256,4 +256,39 @@ public class ServiceTests
         var after = await _productService.GetActiveAsync();  // cache temizlenmiş olmalı → DB
         Assert.Equal(3, after.Single(p => p.Id == 1).Stock);
     }
+
+    [Theory]
+    [InlineData("monitör")]
+    [InlineData("MONİTÖR")]
+    [InlineData("monitor")]
+    public async Task Search_ignores_case_and_turkish_characters(string term)
+    {
+        await _productService.CreateAsync(new CreateProductRequest("27\" Monitör", 1000m, 2));
+
+        var found = await _productService.SearchAsync(new ProductQuery(Search: term));
+
+        Assert.Equal("27\" Monitör", Assert.Single(found).Name);
+    }
+
+    [Fact]
+    public async Task Products_can_be_filtered_by_category_and_sorted_by_price()
+    {
+        await _productService.CreateAsync(new CreateProductRequest("Pahalı Kulaklık", 900m, 1, Category: "Ses"));
+        await _productService.CreateAsync(new CreateProductRequest("Ucuz Kulaklık", 300m, 1, Category: "Ses"));
+
+        var found = await _productService.SearchAsync(new ProductQuery(Category: "ses", Sort: ProductSort.PriceAsc));
+
+        Assert.Equal(new[] { "Ucuz Kulaklık", "Pahalı Kulaklık" }, found.Select(p => p.Name));
+        Assert.Contains("Ses", await _productService.GetCategoriesAsync());
+    }
+
+    [Theory]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("http://ornek.com/a.png")]
+    [InlineData("resim.png")]
+    public async Task Product_image_must_be_an_https_address(string url)
+    {
+        await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            _productService.CreateAsync(new CreateProductRequest("Ürün", 10m, 1, ImageUrl: url)));
+    }
 }

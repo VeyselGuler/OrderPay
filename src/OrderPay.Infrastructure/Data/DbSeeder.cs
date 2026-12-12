@@ -11,10 +11,26 @@ public static class DbSeeder
             return;
 
         db.Products.AddRange(
-            new Product { Name = "Mekanik Klavye", Price = 1899.90m, Stock = 25 },
-            new Product { Name = "Kablosuz Mouse", Price = 649.50m, Stock = 40 },
-            new Product { Name = "27\" Monitör", Price = 7499.00m, Stock = 8 },
-            new Product { Name = "USB-C Hub", Price = 899.00m, Stock = 3 });
+            new Product
+            {
+                Name = "Mekanik Klavye", Category = "Klavye", Price = 1899.90m, Stock = 25,
+                Description = "Mekanik tuşlu, tam boy masaüstü klavye. Uzun yazım seansları için net ve dengeli tuş hissi."
+            },
+            new Product
+            {
+                Name = "Kablosuz Mouse", Category = "Mouse", Price = 649.50m, Stock = 40,
+                Description = "Kablosuz bağlantılı, günlük kullanım ve ofis için hafif mouse."
+            },
+            new Product
+            {
+                Name = "27\" Monitör", Category = "Monitör", Price = 7499.00m, Stock = 8,
+                Description = "27 inç ekranlı masaüstü monitör. Kod, tablo ve tarayıcıyı yan yana açmak için geniş çalışma alanı."
+            },
+            new Product
+            {
+                Name = "USB-C Hub", Category = "Aksesuar", Price = 899.00m, Stock = 3,
+                Description = "Tek USB-C girişinden birden fazla cihaz bağlamak için çoklayıcı."
+            });
 
         await db.SaveChangesAsync();
     }

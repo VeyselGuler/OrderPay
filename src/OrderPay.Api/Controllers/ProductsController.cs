@@ -12,9 +12,14 @@ public class ProductsController : ControllerBase
     private readonly ProductService _service;
     public ProductsController(ProductService service) => _service = service;
 
-    /// <summary>Satıştaki ürünler (Redis cache'li).</summary>
+    /// <summary>Satıştaki ürünler (Redis cache'li). Arama, kategori ve sıralama isteğe bağlıdır.</summary>
     [HttpGet]
-    public Task<List<ProductDto>> GetAll(CancellationToken ct) => _service.GetActiveAsync(ct);
+    public Task<List<ProductDto>> GetAll([FromQuery] ProductQuery query, CancellationToken ct) =>
+        _service.SearchAsync(query, ct);
+
+    /// <summary>Satışta ürünü olan kategoriler.</summary>
+    [HttpGet("categories")]
+    public Task<List<string>> GetCategories(CancellationToken ct) => _service.GetCategoriesAsync(ct);
 
     [HttpGet("{id:int}")]
     public Task<ProductDto> GetById(int id, CancellationToken ct) => _service.GetByIdAsync(id, ct);

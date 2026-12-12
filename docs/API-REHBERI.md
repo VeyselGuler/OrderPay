@@ -8,9 +8,10 @@ Toplam 8 endpoint var: 3'ü ürün, 4'ü sipariş/ödeme, 1'i giriş.
 
 | # | Endpoint | Ne yapar | Yetki |
 |---|---|---|---|
-| 1 | `GET /api/products` | Satıştaki ürünleri listeler. İlk istekte DB'den okur, sonra Redis cache'ten verir (5 dk). | Herkes |
+| 1 | `GET /api/products` | Satıştaki ürünleri listeler. İlk istekte DB'den okur, sonra Redis cache'ten verir (5 dk). İsteğe bağlı: `search`, `category`, `sort` (`Name`, `PriceAsc`, `PriceDesc`). | Herkes |
+| 1b | `GET /api/products/categories` | Satışta ürünü olan kategoriler. | Herkes |
 | 2 | `GET /api/products/{id}` | Tek ürünü getirir. Yoksa 404. | Herkes |
-| 3 | `POST /api/products` | Yeni ürün ekler, ürün listesi cache'ini temizler. | **Admin** |
+| 3 | `POST /api/products` | Yeni ürün ekler (`description`, `category`, `imageUrl` isteğe bağlı; görsel https olmalı), ürün listesi cache'ini temizler. | **Admin** |
 | 4 | `POST /api/orders` | Sipariş oluşturur. Fiyatı istemciden almaz, DB'den hesaplar. Stok kontrolü yapar ama stok düşmez (stok ödemede düşer). Durum: `Pending`. | Herkes |
 | 5 | `GET /api/orders/{id}` | Tek siparişi kalemleriyle getirir. | Herkes |
 | 6 | `GET /api/orders?page=1&pageSize=20` | Siparişleri sayfalı listeler (pageSize en fazla 100). | **Admin** |
@@ -109,7 +110,7 @@ Eğer iki ödeme tam aynı anda gelirse, `RowVersion` (optimistic concurrency) s
 ```bash
 docker exec -it orderpay-redis-1 redis-cli keys '*'
 ```
-`orderpay:products:active` anahtarını görürsün. Ödeme ya da ürün ekleme sonrası silinir, bir sonraki `GET /api/products` ile tekrar oluşur.
+`orderpay:products:active:v2` anahtarını görürsün. Ödeme ya da ürün ekleme sonrası silinir, bir sonraki `GET /api/products` ile tekrar oluşur.
 
 ## Temiz başlangıç
 Veritabanını sıfırlayıp seed verisine dönmek için:

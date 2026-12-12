@@ -2,9 +2,16 @@ using OrderPay.Core.Enums;
 
 namespace OrderPay.Core.Dtos;
 
-public record ProductDto(int Id, string Name, decimal Price, int Stock);
+public record ProductDto(
+    int Id, string Name, decimal Price, int Stock, string Description, string Category, string? ImageUrl);
 
-public record CreateProductRequest(string Name, decimal Price, int Stock);
+/// <summary>Ürün listesi filtresi. Boş bırakılan alanlar uygulanmaz.</summary>
+public record ProductQuery(string? Search = null, string? Category = null, ProductSort Sort = ProductSort.Name);
+
+public enum ProductSort { Name, PriceAsc, PriceDesc }
+
+public record CreateProductRequest(
+    string Name, decimal Price, int Stock, string? Description = null, string? Category = null, string? ImageUrl = null);
 
 public record OrderItemRequest(int ProductId, int Quantity);
 

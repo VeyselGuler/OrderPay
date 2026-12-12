@@ -88,7 +88,7 @@ await InitializeDatabaseAsync(app);
 
 app.Run();
 
-// Docker'da SQL Server API'den geç ayağa kalkabilir; birkaç kez deneyip tabloları oluşturur.
+// Docker'da SQL Server API'den geç ayağa kalkabilir; birkaç kez deneyip şemayı günceller.
 static async Task InitializeDatabaseAsync(WebApplication app)
 {
     using var scope = app.Services.CreateScope();
@@ -99,8 +99,7 @@ static async Task InitializeDatabaseAsync(WebApplication app)
     {
         try
         {
-            await db.Database.EnsureCreatedAsync();
-            await DbSeeder.SeedAsync(db);
+            await DatabaseInitializer.InitializeAsync(db);
             logger.LogInformation("Veritabanı hazır.");
             return;
         }
