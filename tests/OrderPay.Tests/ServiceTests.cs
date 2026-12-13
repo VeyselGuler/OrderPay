@@ -12,6 +12,7 @@ public class ServiceTests
     private readonly FakeStore _store = new();
     private readonly StubPaymentProvider _provider = new();
     private readonly FakeCache _cache = new();
+    private readonly FakeImageStorage _images = new();
 
     private readonly OrderService _orders;
     private readonly PaymentService _payments;
@@ -31,7 +32,7 @@ public class ServiceTests
 
         _orders = new OrderService(orderRepo, productRepo, uow);
         _payments = new PaymentService(orderRepo, productRepo, new FakePaymentRepository(_store), _provider, uow, _cache);
-        _productService = new ProductService(productRepo, uow, _cache);
+        _productService = new ProductService(productRepo, uow, _cache, _images);
     }
 
     private Task<OrderDto> CreateOrder(params (int productId, int qty)[] items) =>
@@ -290,5 +291,73 @@ public class ServiceTests
     {
         await Assert.ThrowsAsync<BusinessRuleException>(() =>
             _productService.CreateAsync(new CreateProductRequest("Ürün", 10m, 1, ImageUrl: url)));
+    }
+
+    private static readonly byte[] PngBytes = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00 };
+
+    private static UpdateProductRequest UpdateOf(AdminProductDto p) =>
+        new(p.Name, p.Price, p.Stock, p.Description, p.Category, p.ImageUrl, p.IsActive, p.Version);
+
+    [Fact]
+    public async Task Product_taken_off_sale_disappears_from_store_but_stays_in_admin()
+    {
+        await _productService.GetActiveAsync(); // cache dolu olsun
+        var product = await _productService.GetForAdminAsync(1);
+
+        await _productService.UpdateAsync(1, UpdateOf(product) with { IsActive = false });
+
+        Assert.DoesNotContain(await _productService.GetActiveAsync(), p => p.Id == 1);
+        await Assert.ThrowsAsync<NotFoundException>(() => _productService.GetByIdAsync(1));
+        Assert.Contains(await _productService.GetAllForAdminAsync(), p => p.Id == 1 && !p.IsActive);
+    }
+
+    [Fact]
+    public async Task Update_with_stale_version_is_rejected_and_stock_is_not_overwritten()
+    {
+        var seenByAdmin = await _productService.GetForAdminAsync(1);
+
+        // Admin formu doldururken ürün satıldı: stok düştü, sürüm değişti.
+        var row = _store.Products.Single(p => p.Id == 1);
+        row.Stock = 3;
+        row.RowVersion = new byte[] { 2 };
+
+        await Assert.ThrowsAsync<ConcurrencyException>(() =>
+            _productService.UpdateAsync(1, UpdateOf(seenByAdmin) with { Price = 120m }));
+        Assert.Equal(3, row.Stock);
+        Assert.Equal(100m, row.Price);
+    }
+
+    [Fact]
+    public async Task Replacing_the_image_deletes_the_old_file_and_survives_an_update()
+    {
+        var first = await _productService.SetImageAsync(1, PngBytes);
+        var second = await _productService.SetImageAsync(1, PngBytes);
+
+        Assert.NotEqual(first.ImageUrl, second.ImageUrl);
+        Assert.Equal(second.ImageUrl, Assert.Single(_images.Files));
+
+        var updated = await _productService.UpdateAsync(1, UpdateOf(second) with { Name = "Yeni ad" });
+        Assert.Equal(second.ImageUrl, updated.ImageUrl);
+
+        await _productService.UpdateAsync(1, UpdateOf(updated) with { ImageUrl = null });
+        Assert.Empty(_images.Files);
+    }
+
+    [Fact]
+    public async Task File_that_is_not_really_an_image_is_rejected()
+    {
+        var html = System.Text.Encoding.UTF8.GetBytes("<html><script>alert(1)</script></html>");
+
+        await Assert.ThrowsAsync<BusinessRuleException>(() => _productService.SetImageAsync(1, html));
+        Assert.Empty(_images.Files);
+    }
+
+    [Fact]
+    public async Task Uploaded_file_is_removed_when_saving_the_product_fails()
+    {
+        _store.FailNextSaveWithConcurrency = true;
+
+        await Assert.ThrowsAsync<ConcurrencyException>(() => _productService.SetImageAsync(1, PngBytes));
+        Assert.Empty(_images.Files);
     }
 }

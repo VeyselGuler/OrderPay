@@ -5,9 +5,16 @@ namespace OrderPay.Core.Interfaces;
 public interface IProductRepository
 {
     Task<List<Product>> GetActiveAsync(CancellationToken ct = default);
+    /// <summary>Satışta olmayanlar dahil tüm ürünler (admin paneli).</summary>
+    Task<List<Product>> GetAllAsync(CancellationToken ct = default);
     Task<Product?> GetByIdAsync(int id, CancellationToken ct = default);
     Task<List<Product>> GetByIdsAsync(IEnumerable<int> ids, CancellationToken ct = default);
     Task AddAsync(Product product, CancellationToken ct = default);
+
+    /// <summary>
+    /// Kaydederken ürünün hâlâ bu sürümde olması beklenir; değilse ConcurrencyException oluşur.
+    /// </summary>
+    void ExpectVersion(Product product, byte[] version);
 }
 
 public interface IOrderRepository

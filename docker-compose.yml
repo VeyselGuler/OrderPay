@@ -27,6 +27,9 @@ services:
       Payment__Provider: "Fake"
     ports:
       - "8080:8080"
+    volumes:
+      - uploads:/app/uploads
 
 volumes:
+  uploads:
   sqldata:

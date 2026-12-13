@@ -2,12 +2,14 @@ using System.Text.Json.Serialization;
 using System.Reflection;
 using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using OrderPay.Api.Auth;
 using OrderPay.Api.Middleware;
 using OrderPay.Infrastructure;
 using OrderPay.Infrastructure.Data;
+using OrderPay.Infrastructure.Storage;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -76,6 +78,18 @@ app.UseMiddleware<ExceptionHandlingMiddleware>();
 
 app.UseSwagger();
 app.UseSwaggerUI();
+
+// Yüklenen ürün görselleri. Dosya adı her yüklemede değiştiği için tarayıcı kalıcı olarak saklayabilir.
+app.UseStaticFiles(new StaticFileOptions
+{
+    FileProvider = new PhysicalFileProvider(app.Services.GetRequiredService<LocalImageStorage>().Folder),
+    RequestPath = LocalImageStorage.UrlPrefix.TrimEnd('/'),
+    OnPrepareResponse = c =>
+    {
+        c.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+        c.Context.Response.Headers.XContentTypeOptions = "nosniff";
+    }
+});
 
 app.UseAuthentication();
 app.UseAuthorization();

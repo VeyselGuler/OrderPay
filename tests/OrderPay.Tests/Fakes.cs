@@ -30,6 +30,14 @@ public class FakeProductRepository : IProductRepository
     public Task<List<Product>> GetActiveAsync(CancellationToken ct = default) =>
         Task.FromResult(_s.Products.Where(p => p.IsActive).ToList());
 
+    public Task<List<Product>> GetAllAsync(CancellationToken ct = default) => Task.FromResult(_s.Products.ToList());
+
+    public void ExpectVersion(Product product, byte[] version)
+    {
+        if (!product.RowVersion.SequenceEqual(version))
+            throw new ConcurrencyException("Eşzamanlı güncelleme (test).");
+    }
+
     public Task<Product?> GetByIdAsync(int id, CancellationToken ct = default) =>
         Task.FromResult(_s.Products.FirstOrDefault(p => p.Id == id));
 
@@ -144,6 +152,24 @@ public class StubPaymentProvider : IPaymentProvider
     {
         Refunded.Add(providerPaymentId);
         return Task.FromResult(true);
+    }
+}
+
+public class FakeImageStorage : IImageStorage
+{
+    public HashSet<string> Files { get; } = new();
+
+    public Task<string> SaveAsync(byte[] content, string extension, CancellationToken ct = default)
+    {
+        var url = $"/images/{Guid.NewGuid():N}{extension}";
+        Files.Add(url);
+        return Task.FromResult(url);
+    }
+
+    public Task DeleteAsync(string? url)
+    {
+        if (url is not null) Files.Remove(url);
+        return Task.CompletedTask;
     }
 }
 

@@ -13,6 +13,19 @@ public enum ProductSort { Name, PriceAsc, PriceDesc }
 public record CreateProductRequest(
     string Name, decimal Price, int Stock, string? Description = null, string? Category = null, string? ImageUrl = null);
 
+/// <summary>Admin panelinin gördüğü ürün. Version, düzenlerken geri gönderilir (bkz. UpdateProductRequest).</summary>
+public record AdminProductDto(
+    int Id, string Name, decimal Price, int Stock, string Description, string Category, string? ImageUrl,
+    bool IsActive, byte[] Version);
+
+/// <summary>
+/// Version, ürünün okunduğu andaki sürümüdür (SQL Server rowversion). Ürün bu arada değiştiyse güncelleme
+/// 409 ile reddedilir; böylece admin, satışla düşen stoğu eski değerle ezmez.
+/// </summary>
+public record UpdateProductRequest(
+    string Name, decimal Price, int Stock, string? Description, string? Category, string? ImageUrl,
+    bool IsActive, byte[] Version);
+
 public record OrderItemRequest(int ProductId, int Quantity);
 
 public record CreateOrderRequest(string CustomerEmail, List<OrderItemRequest> Items);

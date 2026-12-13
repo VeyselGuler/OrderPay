@@ -76,6 +76,17 @@ Beklenen: bir tane `200`, dört tane `409`. Stok sadece bir kez düşer.
 2. Yetersiz bakiye kartıyla öde (key: `odeme-2a`) → 402, `orderStatus: "PaymentFailed"`.
 3. Başarılı kartla **yeni key** (`odeme-2b`) ile öde → 200, `Paid`.
 
+### Ürün yönetimi (Admin token gerekir)
+| Endpoint | Ne yapar |
+|---|---|
+| `GET /api/admin/products` | Satışta olmayanlar dahil tüm ürünler, `isActive` ve `version` ile |
+| `GET /api/admin/products/{id}` | Tek ürün |
+| `PUT /api/admin/products/{id}` | Günceller. Okurken gelen `version` geri gönderilir; ürün bu arada değiştiyse 409 |
+| `POST /api/admin/products/{id}/image` | Görsel yükler (`file` alanı, multipart; PNG/JPEG/WebP, en fazla 2 MB) |
+
+**Lost update senaryosu:** Ürünü `GET` ile oku, sonra o ürünü satın al (stok düşer, `version` değişir), ardından eski `version` ile `PUT` gönder → 409. Stok eski değere dönmedi.
+Mülakat cümlesi: "Admin sayfayı açıp beş dakika sonra kaydederse, o arada satılan ürünlerin stoğunu geri yazmasın diye."
+
 ### 4. Hata durumları
 | Deneme | Beklenen |
 |---|---|

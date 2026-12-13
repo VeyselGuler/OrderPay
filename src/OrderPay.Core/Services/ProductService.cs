@@ -18,12 +18,16 @@ public class ProductService
     private readonly IProductRepository _products;
     private readonly IUnitOfWork _uow;
     private readonly ICacheService _cache;
+    private readonly IImageStorage _images;
 
-    public ProductService(IProductRepository products, IUnitOfWork uow, ICacheService cache)
+    public const int MaxImageBytes = 2 * 1024 * 1024;
+
+    public ProductService(IProductRepository products, IUnitOfWork uow, ICacheService cache, IImageStorage images)
     {
         _products = products;
         _uow = uow;
         _cache = cache;
+        _images = images;
     }
 
     /// <summary>
@@ -47,7 +51,7 @@ public class ProductService
         IEnumerable<ProductDto> products = await GetActiveAsync(ct);
 
         if (!string.IsNullOrWhiteSpace(query.Category))
-            {
+        {
             var category = Fold(query.Category.Trim());
             products = products.Where(p => Fold(p.Category) == category);
         }
@@ -85,49 +89,117 @@ public class ProductService
         return folded.ToString();
     }
 
+    /// <summary>Satıştan kaldırılan ürün müşteri için yok sayılır (404).</summary>
     public async Task<ProductDto> GetByIdAsync(int id, CancellationToken ct = default)
     {
-        var product = await _products.GetByIdAsync(id, ct)
-                      ?? throw new NotFoundException($"Ürün bulunamadı: {id}");
+        var product = await _products.GetByIdAsync(id, ct);
+        if (product is null || !product.IsActive)
+            throw ProductNotFound(id);
         return product.ToDto();
     }
 
     public async Task<ProductDto> CreateAsync(CreateProductRequest request, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(request.Name))
+        var product = new Product();
+        Apply(product, request.Name, request.Price, request.Stock, request.Description, request.Category, request.ImageUrl);
+
+        await _products.AddAsync(product, ct);
+        await SaveAndInvalidateAsync(ct);
+        return product.ToDto();
+    }
+
+    // --- Yönetim ---
+
+    /// <summary>Cache kullanılmaz: admin her zaman güncel stok ve sürümü görmeli.</summary>
+    public async Task<List<AdminProductDto>> GetAllForAdminAsync(CancellationToken ct = default) =>
+        (await _products.GetAllAsync(ct)).Select(p => p.ToAdminDto()).ToList();
+
+    public async Task<AdminProductDto> GetForAdminAsync(int id, CancellationToken ct = default) =>
+        (await _products.GetByIdAsync(id, ct) ?? throw ProductNotFound(id)).ToAdminDto();
+
+    public async Task<AdminProductDto> UpdateAsync(int id, UpdateProductRequest request, CancellationToken ct = default)
+    {
+        var product = await _products.GetByIdAsync(id, ct) ?? throw ProductNotFound(id);
+        var oldImage = product.ImageUrl;
+
+        // Adminin gördüğü sürümle kaydediyoruz. Arada satış olduysa veya başka bir admin kaydettiyse
+        // veritabanı güncellemeyi reddeder (optimistic concurrency).
+        _products.ExpectVersion(product, request.Version);
+        Apply(product, request.Name, request.Price, request.Stock, request.Description, request.Category, request.ImageUrl);
+        product.IsActive = request.IsActive;
+
+        await SaveAndInvalidateAsync(ct);
+
+        if (oldImage != product.ImageUrl)
+            await _images.DeleteAsync(oldImage);
+        return product.ToAdminDto();
+    }
+
+    public async Task<AdminProductDto> SetImageAsync(int id, byte[] content, CancellationToken ct = default)
+    {
+        if (content.Length > MaxImageBytes)
+            throw new BusinessRuleException("Görsel en fazla 2 MB olabilir.");
+        var extension = ImageFormat.DetectExtension(content)
+                        ?? throw new BusinessRuleException("Görsel PNG, JPEG veya WebP olmalı.");
+
+        var product = await _products.GetByIdAsync(id, ct) ?? throw ProductNotFound(id);
+        var oldImage = product.ImageUrl;
+        var newImage = await _images.SaveAsync(content, extension, ct);
+
+        try
+        {
+            product.ImageUrl = newImage;
+            await SaveAndInvalidateAsync(ct);
+        }
+        catch
+        {
+            await _images.DeleteAsync(newImage); // Kayıt başarısızsa diskte sahipsiz dosya kalmasın.
+            throw;
+        }
+
+        await _images.DeleteAsync(oldImage);
+        return product.ToAdminDto();
+    }
+
+    private async Task SaveAndInvalidateAsync(CancellationToken ct)
+    {
+        await _uow.SaveChangesAsync(ct);
+        // Liste değişti, eski cache'i geçersiz kıl.
+        await _cache.RemoveAsync(ActiveProductsCacheKey, ct);
+    }
+
+    /// <summary>Kuralları denetler ve ürüne uygular. Ekleme ve düzenleme aynı kurallardan geçer.</summary>
+    private static void Apply(
+        Product product, string name, decimal price, int stock, string? description, string? category, string? imageUrl)
+    {
+        if (string.IsNullOrWhiteSpace(name))
             throw new BusinessRuleException("Ürün adı boş olamaz.");
-        if (request.Price <= 0)
+        if (price <= 0)
             throw new BusinessRuleException("Fiyat sıfırdan büyük olmalı.");
-        if (request.Stock < 0)
+        if (stock < 0)
             throw new BusinessRuleException("Stok negatif olamaz.");
 
         // Sınırlar veritabanı kolonlarıyla aynı; aşılırsa 500 yerine anlaşılır bir 400 dönsün.
-        if (request.Name.Trim().Length > 200)
+        if (name.Trim().Length > 200)
             throw new BusinessRuleException("Ürün adı en fazla 200 karakter olabilir.");
-        if (request.Description?.Trim().Length > 2000)
+        if (description?.Trim().Length > 2000)
             throw new BusinessRuleException("Açıklama en fazla 2000 karakter olabilir.");
-        if (request.Category?.Trim().Length > 60)
+        if (category?.Trim().Length > 60)
             throw new BusinessRuleException("Kategori en fazla 60 karakter olabilir.");
 
-        var imageUrl = string.IsNullOrWhiteSpace(request.ImageUrl) ? null : request.ImageUrl.Trim();
-        if (imageUrl is not null && (imageUrl.Length > 500
+        // Değişmeyen görsel (ör. yüklenmiş /images/...) tekrar denetlenmez; yeni adres https olmak zorunda.
+        imageUrl = string.IsNullOrWhiteSpace(imageUrl) ? null : imageUrl.Trim();
+        if (imageUrl is not null && imageUrl != product.ImageUrl && (imageUrl.Length > 500
             || !Uri.TryCreate(imageUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps))
             throw new BusinessRuleException("Görsel adresi https:// ile başlayan geçerli bir adres olmalı.");
 
-        var product = new Product
-        {
-            Name = request.Name.Trim(),
-            Description = request.Description?.Trim() ?? string.Empty,
-            Category = string.IsNullOrWhiteSpace(request.Category) ? Product.DefaultCategory : request.Category.Trim(),
-            ImageUrl = imageUrl,
-            Price = request.Price,
-            Stock = request.Stock
-        };
-        await _products.AddAsync(product, ct);
-        await _uow.SaveChangesAsync(ct);
-
-        // Liste değişti, eski cache'i geçersiz kıl.
-        await _cache.RemoveAsync(ActiveProductsCacheKey, ct);
-        return product.ToDto();
+        product.Name = name.Trim();
+        product.Price = price;
+        product.Stock = stock;
+        product.Description = description?.Trim() ?? string.Empty;
+        product.Category = string.IsNullOrWhiteSpace(category) ? Product.DefaultCategory : category.Trim();
+        product.ImageUrl = imageUrl;
     }
+
+    private static NotFoundException ProductNotFound(int id) => new($"Ürün bulunamadı: {id}");
 }

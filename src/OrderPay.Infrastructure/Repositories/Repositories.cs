@@ -13,6 +13,9 @@ public class ProductRepository : IProductRepository
     public Task<List<Product>> GetActiveAsync(CancellationToken ct = default) =>
         _db.Products.AsNoTracking().Where(p => p.IsActive).OrderBy(p => p.Name).ToListAsync(ct);
 
+    public Task<List<Product>> GetAllAsync(CancellationToken ct = default) =>
+        _db.Products.AsNoTracking().OrderBy(p => p.Name).ToListAsync(ct);
+
     public Task<Product?> GetByIdAsync(int id, CancellationToken ct = default) =>
         _db.Products.FirstOrDefaultAsync(p => p.Id == id, ct);
 
@@ -24,6 +27,10 @@ public class ProductRepository : IProductRepository
 
     public async Task AddAsync(Product product, CancellationToken ct = default) =>
         await _db.Products.AddAsync(product, ct);
+
+    // EF, UPDATE'in WHERE koşuluna OriginalValue'yu yazar: "... WHERE Id = @id AND RowVersion = @version".
+    public void ExpectVersion(Product product, byte[] version) =>
+        _db.Entry(product).Property(p => p.RowVersion).OriginalValue = version;
 }
 
 public class OrderRepository : IOrderRepository

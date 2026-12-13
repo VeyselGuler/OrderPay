@@ -16,10 +16,12 @@ ve **ödeme alınıp sipariş tamamlanamazsa otomatik iade**.
 - **Fiyat güvenliği:** Sipariş tutarı istemciden alınmaz, her zaman veritabanındaki fiyattan hesaplanır.
 - **Redis cache (Cache-Aside):** Ürün listesi Redis'te tutulur, ürün eklenince geçersiz kılınır. Redis yoksa bellek içi cache'e düşer; cache hatası uygulamayı durdurmaz.
 - **Ürün kataloğu:** Kategori, açıklama, görsel; Türkçe karakterden bağımsız arama ("monitor" → "Monitör"), kategori filtresi ve fiyata göre sıralama.
+- **Ürün yönetimi:** Düzenleme, stok, satıştan kaldırma. Admin formu açıkken ürün satılırsa eski stok yeni stoğu ezmez: istemci okuduğu `version`'ı geri gönderir, değiştiyse 409 döner.
+- **Güvenli görsel yükleme:** Dosya türü adından değil ilk baytlarından anlaşılır (SVG/HTML reddedilir), dosya adını sunucu üretir, boyut 2 MB ile sınırlı. `IImageStorage` ile S3/Azure Blob'a geçiş tek sınıf.
 - **EF Core migration'ları:** Şema veri kaybetmeden büyür. `EnsureCreated` ile oluşmuş eski veritabanları ilk açılışta baseline alınarak yükseltilir.
 - **JWT kimlik doğrulama:** Ürün ekleme ve sipariş listeleme sadece Admin rolüne açık.
 - **Merkezi hata yönetimi:** Tüm hatalar RFC 7807 `ProblemDetails` formatında döner (404 / 400 / 409 / 500).
-- **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (24 test).
+- **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (29 test).
 - **Docker Compose:** API + SQL Server + Redis tek komutla ayağa kalkar.
 
 ## Ödeme akışı

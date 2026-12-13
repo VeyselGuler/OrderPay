@@ -7,6 +7,7 @@ using OrderPay.Infrastructure.Caching;
 using OrderPay.Infrastructure.Data;
 using OrderPay.Infrastructure.Payments;
 using OrderPay.Infrastructure.Repositories;
+using OrderPay.Infrastructure.Storage;
 
 namespace OrderPay.Infrastructure;
 
@@ -30,6 +31,9 @@ public static class DependencyInjection
         services.AddScoped<IPaymentTransactionRepository, PaymentTransactionRepository>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddSingleton<ICacheService, DistributedCacheService>();
+
+        services.AddSingleton<LocalImageStorage>();
+        services.AddSingleton<IImageStorage>(sp => sp.GetRequiredService<LocalImageStorage>());
 
         services.Configure<PaymentOptions>(config.GetSection(PaymentOptions.SectionName));
         var provider = config.GetSection(PaymentOptions.SectionName)["Provider"] ?? "Fake";
