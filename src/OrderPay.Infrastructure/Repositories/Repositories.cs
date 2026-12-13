@@ -28,6 +28,14 @@ public class ProductRepository : IProductRepository
     public async Task AddAsync(Product product, CancellationToken ct = default) =>
         await _db.Products.AddAsync(product, ct);
 
+    // UPDATE Products SET Stock = Stock - @q WHERE Id = @id AND Stock >= @q
+    // Kontrol ve düşüm aynı komutta: satırı veritabanı kilitler, ikinci satış ilkinin bitmesini bekler
+    // ve güncel stok üzerinden çalışır. RowVersion da değiştiği için admin panelinin sürüm kontrolü bozulmaz.
+    public async Task<bool> TryDecreaseStockAsync(int productId, int quantity, CancellationToken ct = default) =>
+        await _db.Products
+            .Where(p => p.Id == productId && p.Stock >= quantity)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.Stock, p => p.Stock - quantity), ct) == 1;
+
     // EF, UPDATE'in WHERE koşuluna OriginalValue'yu yazar: "... WHERE Id = @id AND RowVersion = @version".
     public void ExpectVersion(Product product, byte[] version) =>
         _db.Entry(product).Property(p => p.RowVersion).OriginalValue = version;

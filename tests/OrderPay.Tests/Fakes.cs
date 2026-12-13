@@ -32,6 +32,14 @@ public class FakeProductRepository : IProductRepository
 
     public Task<List<Product>> GetAllAsync(CancellationToken ct = default) => Task.FromResult(_s.Products.ToList());
 
+    public Task<bool> TryDecreaseStockAsync(int productId, int quantity, CancellationToken ct = default)
+    {
+        var product = _s.Products.FirstOrDefault(p => p.Id == productId && p.Stock >= quantity);
+        if (product is null) return Task.FromResult(false);
+        product.Stock -= quantity;
+        return Task.FromResult(true);
+    }
+
     public void ExpectVersion(Product product, byte[] version)
     {
         if (!product.RowVersion.SequenceEqual(version))
@@ -103,6 +111,7 @@ public class FakeUnitOfWork : IUnitOfWork
 
     public Task SaveChangesAsync(CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         if (_s.FailNextSaveWithConcurrency)
         {
             _s.FailNextSaveWithConcurrency = false;
@@ -112,7 +121,19 @@ public class FakeUnitOfWork : IUnitOfWork
         return Task.CompletedTask;
     }
 
-    public Task ExecuteInTransactionAsync(Func<Task> work, CancellationToken ct = default) => work();
+    public async Task ExecuteInTransactionAsync(Func<Task> work, CancellationToken ct = default)
+    {
+        var stocks = _s.Products.ToDictionary(p => p, p => p.Stock);
+        try
+        {
+            await work();
+        }
+        catch
+        {
+            foreach (var (product, stock) in stocks) product.Stock = stock; // rollback
+            throw;
+        }
+    }
 
     public void DiscardChanges() { }
 }

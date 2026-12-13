@@ -12,6 +12,12 @@ public interface IProductRepository
     Task AddAsync(Product product, CancellationToken ct = default);
 
     /// <summary>
+    /// Stoğu tek bir UPDATE ile düşer; yeterli stok yoksa hiçbir şey yapmadan false döner.
+    /// "Oku, hesapla, yaz" yapılmadığı için aynı anda gelen satışlar birbirini geçersiz kılmaz.
+    /// </summary>
+    Task<bool> TryDecreaseStockAsync(int productId, int quantity, CancellationToken ct = default);
+
+    /// <summary>
     /// Kaydederken ürünün hâlâ bu sürümde olması beklenir; değilse ConcurrencyException oluşur.
     /// </summary>
     void ExpectVersion(Product product, byte[] version);

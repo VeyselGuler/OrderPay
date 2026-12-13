@@ -76,6 +76,11 @@ Beklenen: bir tane `200`, dört tane `409`. Stok sadece bir kez düşer.
 2. Yetersiz bakiye kartıyla öde (key: `odeme-2a`) → 402, `orderStatus: "PaymentFailed"`.
 3. Başarılı kartla **yeni key** (`odeme-2b`) ile öde → 200, `Paid`.
 
+### Aynı ürünü aynı anda alan müşteriler
+Stok "oku, hesapla, yaz" ile değil tek komutla düşer: `UPDATE Products SET Stock = Stock - 1 WHERE Id = 1 AND Stock >= 1`. Komut 0 satır etkilerse stok bitmiştir, ödeme iade edilir.
+Denendi: 20 stok ve 20 eşzamanlı alıcı → 20 satış. 3 stok ve 10 alıcı → 3 satış, 7 iade, stok 0.
+Mülakat cümlesi: "Optimistic concurrency form düzenlemek için doğru, ama sayaç gibi çok çakışan bir alanda gereksiz çakışma üretir; orada atomik güncelleme kullandım."
+
 ### Ürün yönetimi (Admin token gerekir)
 | Endpoint | Ne yapar |
 |---|---|

@@ -145,7 +145,7 @@ public class ServiceTests
     public async Task Concurrency_conflict_after_charge_refunds_the_payment()
     {
         var order = await CreateOrder((1, 1));
-        // Kart çekilirken başka bir istek aynı ürünün stoğunu değiştirdi → sonucu kaydederken çakışma.
+        // Kart çekilirken aynı sipariş başka bir istekle güncellendi → sonucu kaydederken çakışma.
         _provider.OnCharge = () => { _store.FailNextSaveWithConcurrency = true; return Task.CompletedTask; };
 
         var ex = await Assert.ThrowsAsync<BusinessRuleException>(() => _payments.PayAsync(order.Id, ValidCard, "key-1"));
@@ -153,6 +153,7 @@ public class ServiceTests
         Assert.Contains("iade", ex.Message);
         Assert.Single(_provider.Refunded);
         Assert.Equal(PaymentStatus.Refunded, _store.Payments.Single().Status);
+        Assert.Equal(5, _store.Products.Single(p => p.Id == 1).Stock);
     }
 
     [Fact]
@@ -359,5 +360,48 @@ public class ServiceTests
 
         await Assert.ThrowsAsync<ConcurrencyException>(() => _productService.SetImageAsync(1, PngBytes));
         Assert.Empty(_images.Files);
+    }
+
+    [Fact]
+    public async Task Two_customers_buying_the_same_product_at_once_both_succeed()
+    {
+        var order1 = await CreateOrder((1, 1));
+        var order2 = await CreateOrder((1, 1));
+        PaymentResultDto? second = null;
+        _provider.OnCharge = async () => second = await _payments.PayAsync(order2.Id, ValidCard, "key-2");
+
+        var first = await _payments.PayAsync(order1.Id, ValidCard, "key-1");
+
+        Assert.True(first.IsSuccess);
+        Assert.True(second!.IsSuccess);
+        Assert.Empty(_provider.Refunded);
+        Assert.Equal(3, _store.Products.Single(p => p.Id == 1).Stock);
+    }
+
+    [Fact]
+    public async Task Last_item_sold_during_charge_refunds_only_the_late_customer_and_restores_other_lines()
+    {
+        var late = await CreateOrder((1, 1), (2, 1));
+        var fast = await CreateOrder((2, 1)); // stokta 1 tane var
+        _provider.OnCharge = () => _payments.PayAsync(fast.Id, ValidCard, "fast");
+
+        await Assert.ThrowsAsync<BusinessRuleException>(() => _payments.PayAsync(late.Id, ValidCard, "late"));
+
+        Assert.Single(_provider.Refunded);
+        Assert.Equal(0, _store.Products.Single(p => p.Id == 2).Stock);
+        Assert.Equal(5, _store.Products.Single(p => p.Id == 1).Stock); // düşülen ilk satır geri alındı
+    }
+
+    [Fact]
+    public async Task Customer_leaving_the_page_during_charge_does_not_lose_the_payment()
+    {
+        var order = await CreateOrder((1, 1));
+        using var browser = new CancellationTokenSource();
+        _provider.OnCharge = () => { browser.Cancel(); return Task.CompletedTask; };
+
+        await _payments.PayAsync(order.Id, ValidCard, "key-1", browser.Token);
+
+        Assert.Equal(PaymentStatus.Success, _store.Payments.Single().Status);
+        Assert.Equal(OrderStatus.Paid, _store.Orders.Single().Status);
     }
 }

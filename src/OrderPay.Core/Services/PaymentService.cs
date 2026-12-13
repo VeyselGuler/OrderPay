@@ -15,8 +15,10 @@ namespace OrderPay.Core.Services;
 /// 4. Ödeme sağlayıcısından tahsilat yapılır (veritabanı transaction'ı DIŞINDA, çünkü dış servis yavaş olabilir).
 /// 5. Sonuç tek bir transaction içinde işlenir: başarılıysa stok düşülür ve sipariş "Paid" olur,
 ///    başarısızsa sipariş "PaymentFailed" olur. Rezerve edilen kayıt sonuçla güncellenir.
-/// 6. Ödeme alındıktan sonra stok yetmezse veya eşzamanlı güncelleme olursa ödeme iade edilir,
+/// 6. Ödeme alındıktan sonra stok yetmezse veya sipariş başka bir istekle ödenmişse ödeme iade edilir,
 ///    böylece müşteri parası ürünsüz kalmaz.
+/// Adım 4'ten itibaren istemcinin iptali (CancellationToken) dikkate alınmaz: müşteri sekmeyi kapatsa bile
+/// çekilen paranın sonucu mutlaka kaydedilir.
 /// </summary>
 public class PaymentService
 {
@@ -94,16 +96,15 @@ public class PaymentService
         try
         {
             charge = await _provider.ChargeAsync(
-                new ChargeRequest(order.OrderNumber, order.TotalAmount, order.CustomerEmail, card), ct);
+                new ChargeRequest(order.OrderNumber, order.TotalAmount, order.CustomerEmail, card), CancellationToken.None);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
             // Sağlayıcıya ulaşılamadı. Kayıt "Processing"te kalırsa bu anahtar sonsuza kadar kilitli kalır;
             // başarısız olarak kapatıyoruz ki istemci yeni anahtarla tekrar deneyebilsin.
             transaction.Status = PaymentStatus.Failed;
             transaction.ErrorMessage = "Ödeme sağlayıcısına ulaşılamadı.";
             await _uow.SaveChangesAsync(CancellationToken.None);
-            if (ex is OperationCanceledException) throw;
             throw new BusinessRuleException("Ödeme sağlayıcısına ulaşılamadı, lütfen tekrar deneyin.");
         }
 
@@ -118,13 +119,13 @@ public class PaymentService
             {
                 if (charge.IsSuccess)
                 {
-                    // Stok tekrar kontrol edilir. Ödeme sırasında başka bir istek aynı ürünün stoğunu
-                    // değiştirdiyse, Product.RowVersion sayesinde SaveChanges ConcurrencyException fırlatır.
-                    var freshProducts = await _products.GetByIdsAsync(order.Items.Select(i => i.ProductId), ct);
-                    EnsureStock(order, freshProducts);
-
-                    foreach (var item in order.Items)
-                        freshProducts.First(p => p.Id == item.ProductId).Stock -= item.Quantity;
+                    // Hep aynı sırada (id'ye göre) kilitliyoruz: A+B alan ile B+A alan birbirini
+                    // sonsuza kadar beklemesin (deadlock).
+                    foreach (var item in order.Items.OrderBy(i => i.ProductId))
+                    {
+                        if (!await _products.TryDecreaseStockAsync(item.ProductId, item.Quantity, CancellationToken.None))
+                            throw new BusinessRuleException($"'{item.ProductName}' için yeterli stok kalmadı.");
+                    }
 
                     order.Status = OrderStatus.Paid;
                     order.PaidAt = DateTime.UtcNow;
@@ -134,13 +135,14 @@ public class PaymentService
                     order.Status = OrderStatus.PaymentFailed;
                 }
 
-                await _uow.SaveChangesAsync(ct);
-            }, ct);
+                // Aynı sipariş başka bir anahtarla ödendiyse Order.RowVersion değişmiştir → ConcurrencyException.
+                await _uow.SaveChangesAsync(CancellationToken.None);
+            }, CancellationToken.None);
         }
         catch (Exception ex) when (charge.IsSuccess && ex is BusinessRuleException or ConcurrencyException)
         {
             // 6) Para çekildi ama sipariş tamamlanamadı → iade et.
-            //    Transaction geri alındı ama bellekteki stok/sipariş değişiklikleri duruyor; onları atıp
+            //    Transaction geri alındı ama bellekteki sipariş değişiklikleri duruyor; onları atıp
             //    sadece ödeme kaydını "Refunded" olarak kapatıyoruz.
             await _provider.RefundAsync(charge.ProviderPaymentId!, order.TotalAmount, CancellationToken.None);
 
@@ -150,14 +152,15 @@ public class PaymentService
             transaction.ErrorMessage = $"İade edildi: {ex.Message}";
             await _uow.SaveChangesAsync(CancellationToken.None);
 
-            throw new BusinessRuleException(
-                $"Ödeme alındı ancak stok tükendiği için iade edildi. Detay: {ex.Message}");
+            throw new BusinessRuleException(ex is ConcurrencyException
+                ? "Ödeme iade edildi: sipariş bu sırada başka bir işlemle güncellendi."
+                : $"Ödeme iade edildi: {ex.Message}");
         }
 
         // 7) Stok değişti → ürün listesi cache'i artık bayat. Commit'ten SONRA temizlenir,
         //    böylece transaction geri alınırsa cache boşuna silinmez.
         if (charge.IsSuccess)
-            await _cache.RemoveAsync(ProductService.ActiveProductsCacheKey, ct);
+            await _cache.RemoveAsync(ProductService.ActiveProductsCacheKey, CancellationToken.None);
 
         return ToResult(transaction, order, isReplay: false);
     }
