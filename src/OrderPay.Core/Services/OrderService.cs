@@ -23,17 +23,16 @@ public class OrderService
     public async Task<OrderDto> CreateAsync(
         CreateOrderRequest request, int? userId = null, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(request.CustomerEmail) || !request.CustomerEmail.Contains('@'))
-            throw new BusinessRuleException("Geçerli bir e-posta adresi girin.");
+        var email = EmailRules.NormalizeAndValidate(request.CustomerEmail);
         if (request.Items is null || request.Items.Count == 0)
             throw new BusinessRuleException("Sipariş en az bir ürün içermeli.");
-        if (request.Items.Any(i => i.Quantity <= 0))
+        if (request.Items.Any(i => i is null || i.Quantity <= 0))
             throw new BusinessRuleException("Ürün adedi sıfırdan büyük olmalı.");
 
         // Aynı ürün iki satırda gelirse tek satırda birleştir.
         var lines = request.Items
             .GroupBy(i => i.ProductId)
-            .Select(g => new { ProductId = g.Key, Quantity = g.Sum(x => x.Quantity) })
+            .Select(g => new { ProductId = g.Key, Quantity = g.Sum(x => (long)x.Quantity) }) // long: toplam int'i taşırmasın
             .ToList();
 
         var products = await _products.GetByIdsAsync(lines.Select(l => l.ProductId), ct);
@@ -43,7 +42,7 @@ public class OrderService
             OrderNumber = GenerateOrderNumber(),
             UserId = userId,
             AccessKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)),
-            CustomerEmail = request.CustomerEmail.Trim().ToLowerInvariant()
+            CustomerEmail = email
         };
 
         foreach (var line in lines)
@@ -60,7 +59,7 @@ public class OrderService
                 ProductId = product.Id,
                 ProductName = product.Name,
                 UnitPrice = product.Price,
-                Quantity = line.Quantity
+                Quantity = (int)line.Quantity // stoktan küçük olduğu yukarıda denetlendi
             });
         }
 
@@ -85,7 +84,8 @@ public class OrderService
 
     public async Task<List<OrderDto>> GetMineAsync(int userId, int page, int pageSize, CancellationToken ct = default)
     {
-        var orders = await _orders.GetByUserAsync(userId, Math.Max(1, page), Math.Clamp(pageSize, 1, 100), ct);
+        (page, pageSize) = Paging.Clamp(page, pageSize);
+        var orders = await _orders.GetByUserAsync(userId, page, pageSize, ct);
         return orders.Select(o => o.ToDto()).ToList();
     }
 
@@ -98,8 +98,7 @@ public class OrderService
 
     public async Task<List<OrderDto>> GetPagedAsync(int page, int pageSize, CancellationToken ct = default)
     {
-        page = Math.Max(1, page);
-        pageSize = Math.Clamp(pageSize, 1, 100);
+        (page, pageSize) = Paging.Clamp(page, pageSize);
         var orders = await _orders.GetPagedAsync(page, pageSize, ct);
         return orders.Select(o => o.ToDto()).ToList();
     }

@@ -404,4 +404,77 @@ public class ServiceTests
         Assert.Equal(PaymentStatus.Success, _store.Payments.Single().Status);
         Assert.Equal(OrderStatus.Paid, _store.Orders.Single().Status);
     }
+
+    // --- Uç değerler: hepsi 500 yerine anlaşılır bir 400 vermeli ---
+
+    [Theory]
+    [InlineData("Ali <ali@test.com>")]
+    [InlineData("ali@")]
+    [InlineData("")]
+    public async Task Order_needs_a_plain_email_address(string email)
+    {
+        await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            _orders.CreateAsync(new CreateOrderRequest(email, new() { new(1, 1) })));
+    }
+
+    [Fact]
+    public async Task Too_long_email_is_rejected()
+    {
+        await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            _orders.CreateAsync(new CreateOrderRequest(new string('a', 300) + "@test.com", new() { new(1, 1) })));
+    }
+
+    [Fact]
+    public async Task Quantities_that_overflow_when_merged_are_rejected()
+    {
+        await Assert.ThrowsAsync<BusinessRuleException>(() => CreateOrder((1, int.MaxValue), (1, int.MaxValue)));
+    }
+
+    [Fact]
+    public async Task Null_order_line_is_rejected()
+    {
+        await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            _orders.CreateAsync(new CreateOrderRequest("a@test.com", new() { null! })));
+    }
+
+    [Theory]
+    [InlineData("12", "2020")]
+    [InlineData("13", "2030")]
+    [InlineData("12", "30")]
+    [InlineData("", "")]
+    public async Task Expired_or_invalid_card_date_is_rejected_before_charge(string month, string year)
+    {
+        var order = await CreateOrder((1, 1));
+        await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            _payments.PayAsync(order.Id, ValidCard with { ExpireMonth = month, ExpireYear = year }, "k1"));
+        Assert.Equal(0, _provider.ChargeCount);
+    }
+
+    [Fact]
+    public async Task Card_is_valid_until_the_end_of_its_month()
+    {
+        var order = await CreateOrder((1, 1));
+        var now = DateTime.UtcNow;
+        var result = await _payments.PayAsync(order.Id,
+            ValidCard with { ExpireMonth = now.Month.ToString("00"), ExpireYear = now.Year.ToString() }, "k1");
+        Assert.True(result.IsSuccess);
+    }
+
+    [Fact]
+    public async Task Too_long_idempotency_key_is_rejected_before_charge()
+    {
+        var order = await CreateOrder((1, 1));
+        await Assert.ThrowsAsync<BusinessRuleException>(() => _payments.PayAsync(order.Id, ValidCard, new string('k', 101)));
+        Assert.Equal(0, _provider.ChargeCount);
+    }
+
+    [Theory]
+    [InlineData("0.001")]
+    [InlineData("10.005")]
+    [InlineData("100000000000000000000")]
+    public async Task Price_that_does_not_fit_the_database_is_rejected(string price)
+    {
+        await Assert.ThrowsAsync<BusinessRuleException>(() => _productService.CreateAsync(
+            new CreateProductRequest("Kulaklık", decimal.Parse(price, System.Globalization.CultureInfo.InvariantCulture), 1, null, null, null)));
+    }
 }

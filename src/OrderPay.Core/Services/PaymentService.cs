@@ -50,6 +50,8 @@ public class PaymentService
     {
         if (string.IsNullOrWhiteSpace(idempotencyKey))
             throw new BusinessRuleException("Idempotency-Key başlığı zorunludur.");
+        if (idempotencyKey.Length > 100)
+            throw new BusinessRuleException("Idempotency-Key en fazla 100 karakter olabilir.");
 
         // 1) Daha önce aynı anahtarla işlem yapıldıysa sonucu tekrar dön.
         var previous = await _payments.GetByIdempotencyKeyAsync(idempotencyKey, ct);
@@ -200,6 +202,14 @@ public class PaymentService
             throw new BusinessRuleException("Kart sahibinin adı zorunlu.");
         if (string.IsNullOrWhiteSpace(r.Cvc) || r.Cvc.Length is < 3 or > 4)
             throw new BusinessRuleException("CVC geçersiz.");
+        if (!int.TryParse(r.ExpireMonth, out var month) || month is < 1 or > 12
+            || r.ExpireYear?.Length != 4 || !int.TryParse(r.ExpireYear, out var year))
+            throw new BusinessRuleException("Son kullanma tarihi geçersiz.");
+
+        // Kart, üzerinde yazan ayın son gününe kadar geçerlidir.
+        var now = DateTime.UtcNow;
+        if (year * 12 + month < now.Year * 12 + now.Month)
+            throw new BusinessRuleException("Kartın son kullanma tarihi geçmiş.");
     }
 
     private static PaymentResultDto ToResult(PaymentTransaction t, Order o, bool isReplay) => new(

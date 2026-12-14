@@ -20,6 +20,7 @@ public class ProductService
     private readonly ICacheService _cache;
     private readonly IImageStorage _images;
 
+    public const decimal MaxPrice = 1_000_000m;
     public const int MaxImageBytes = 2 * 1024 * 1024;
 
     public ProductService(IProductRepository products, IUnitOfWork uow, ICacheService cache, IImageStorage images)
@@ -176,6 +177,10 @@ public class ProductService
             throw new BusinessRuleException("Ürün adı boş olamaz.");
         if (price <= 0)
             throw new BusinessRuleException("Fiyat sıfırdan büyük olmalı.");
+        if (price > MaxPrice)
+            throw new BusinessRuleException($"Fiyat en fazla {MaxPrice:0} olabilir.");
+        if (decimal.Round(price, 2) != price) // Yoksa veritabanı 0,001'i sessizce 0,00'a yuvarlar.
+            throw new BusinessRuleException("Fiyatta en fazla iki ondalık basamak olabilir.");
         if (stock < 0)
             throw new BusinessRuleException("Stok negatif olamaz.");
 
