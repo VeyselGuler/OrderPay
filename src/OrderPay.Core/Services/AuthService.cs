@@ -1,4 +1,3 @@
-using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Text;
 using OrderPay.Core.Dtos;
@@ -55,7 +54,7 @@ public class AuthService
     /// <summary>E-posta veya şifre yanlışsa, ya da hesap kilitliyse null döner; hangisi olduğu söylenmez.</summary>
     public async Task<AuthResponse?> LoginAsync(LoginRequest request, CancellationToken ct = default)
     {
-        var user = await _users.GetByEmailAsync(Normalize(request.Email), ct);
+        var user = await _users.GetByEmailAsync(EmailRules.Normalize(request.Email), ct);
         if (user is null)
         {
             // Hash hesabı yavaştır. Kullanıcı yokken atlanırsa cevap süresi "bu e-posta kayıtlı değil" bilgisini verir.
@@ -121,11 +120,9 @@ public class AuthService
     private User CreateUser(string fullName, string email, string password, string role)
     {
         fullName = fullName?.Trim() ?? string.Empty;
-        email = Normalize(email);
         if (fullName.Length is 0 or > 100)
             throw new BusinessRuleException("Ad soyad zorunlu, en fazla 100 karakter olabilir.");
-        if (email.Length > 256 || !MailAddress.TryCreate(email, out var parsed) || parsed.Address != email)
-            throw new BusinessRuleException("Geçerli bir e-posta adresi girin.");
+        email = EmailRules.NormalizeAndValidate(email);
         if (password is null || password.Length is < 8 or > 128)
             throw new BusinessRuleException("Şifre 8 ile 128 karakter arasında olmalı.");
 
@@ -150,8 +147,6 @@ public class AuthService
     // Token 256 bit rastgele olduğu için hızlı hash yeterli; yavaş hash tahmin edilebilen şifreler içindir.
     private static string HashToken(string? token) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token ?? string.Empty)));
-
-    private static string Normalize(string? email) => (email ?? string.Empty).Trim().ToLowerInvariant();
 
     private static BusinessRuleException EmailTaken() => new("Bu e-posta ile kayıtlı bir hesap var. Giriş yapmayı dene.");
 }
