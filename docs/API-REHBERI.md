@@ -2,8 +2,6 @@
 
 Swagger: http://localhost:8080/swagger (Docker ile). Rider'dan çalıştırırsan: http://localhost:5080/swagger
 
-Toplam 8 endpoint var: 3'ü ürün, 4'ü sipariş/ödeme, 1'i giriş.
-
 ## Endpoint'ler
 
 | # | Endpoint | Ne yapar | Yetki |
@@ -12,11 +10,15 @@ Toplam 8 endpoint var: 3'ü ürün, 4'ü sipariş/ödeme, 1'i giriş.
 | 1b | `GET /api/products/categories` | Satışta ürünü olan kategoriler. | Herkes |
 | 2 | `GET /api/products/{id}` | Tek ürünü getirir. Yoksa 404. | Herkes |
 | 3 | `POST /api/products` | Yeni ürün ekler (`description`, `category`, `imageUrl` isteğe bağlı; görsel https olmalı), ürün listesi cache'ini temizler. | **Admin** |
-| 4 | `POST /api/orders` | Sipariş oluşturur. Fiyatı istemciden almaz, DB'den hesaplar. Stok kontrolü yapar ama stok düşmez (stok ödemede düşer). Durum: `Pending`. | Herkes |
-| 5 | `GET /api/orders/{id}` | Tek siparişi kalemleriyle getirir. | Herkes |
+| 4 | `POST /api/orders` | Sipariş oluşturur. Fiyatı istemciden almaz, DB'den hesaplar. Stok kontrolü yapar ama stok düşmez (stok ödemede düşer). Durum: `Pending`. Token varsa sipariş üyeye bağlanır. Cevaptaki `accessKey` misafirin anahtarıdır, bir kez döner. | Herkes |
+| 5 | `GET /api/orders/{id}` | Tek siparişi kalemleriyle getirir. Yetkisi olmayana 404. | Sahibi, admin veya `X-Order-Key` |
+| 5b | `GET /api/orders/mine` | Üyenin kendi siparişleri (sayfalı). | Giriş yapan |
 | 6 | `GET /api/orders?page=1&pageSize=20` | Siparişleri sayfalı listeler (pageSize en fazla 100). | **Admin** |
-| 7 | `POST /api/orders/{id}/payments` | Siparişi öder. `Idempotency-Key` başlığı zorunlu. Başarılıysa stok düşer, sipariş `Paid` olur. | Herkes |
-| 8 | `POST /api/auth/login` | Admin girişi, 60 dk geçerli JWT döner. | Herkes |
+| 7 | `POST /api/orders/{id}/payments` | Siparişi öder. `Idempotency-Key` başlığı zorunlu. Başarılıysa stok düşer, sipariş `Paid` olur. | Sahibi, admin veya `X-Order-Key` |
+| 8 | `POST /api/auth/register` | Müşteri hesabı açar ve giriş yapar. | Herkes |
+| 9 | `POST /api/auth/login` | Üye ve admin girişi. 15 dakikalık JWT ve 14 günlük refresh token döner. | Herkes |
+| 10 | `POST /api/auth/refresh` | Refresh token'ı yenisiyle değiştirir. Her token bir kez kullanılır. | Refresh token |
+| 11 | `POST /api/auth/logout` | Oturumun refresh token'larını iptal eder. | Refresh token |
 
 Sipariş durumları: `Pending` (ödeme bekliyor) → `Paid` (ödendi) veya `PaymentFailed` (reddedildi, yeni key ile tekrar denenebilir).
 
@@ -31,7 +33,7 @@ Sipariş durumları: `Pending` (ödeme bekliyor) → `Paid` (ödendi) veya `Paym
 | 3 | 27" Monitör | 7499,00 | 8 |
 | 4 | USB-C Hub | 899,00 | 3 ← stok testleri için az bıraktık |
 
-**Admin:** kullanıcı `admin`, şifre `Admin123!`
+**Admin:** e-posta `admin@orderpay.local`, şifre `Admin123!`
 
 **Test kartları** (ay `12`, yıl `2030`, cvc `123`, ad herhangi bir şey):
 
@@ -53,8 +55,8 @@ Sipariş durumları: `Pending` (ödeme bekliyor) → `Paid` (ödendi) veya `Paym
 ### 1. Mutlu yol
 1. `GET /api/products` → 4 ürün gelir.
 2. `POST /api/orders` → `{ "customerEmail": "veysel@test.com", "items": [{ "productId": 1, "quantity": 2 }, { "productId": 2, "quantity": 1 }] }`
-   → 201, `totalAmount: 4449.30`, `status: "Pending"`. Dönen `id`'yi not al.
-3. `POST /api/orders/{id}/payments`, Idempotency-Key: `odeme-1`, başarılı kart → 200, `orderStatus: "Paid"`.
+   → 201, `totalAmount: 4449.30`, `status: "Pending"`. Dönen `id` ve `accessKey` değerlerini not al.
+3. `POST /api/orders/{id}/payments`, Idempotency-Key: `odeme-1`, X-Order-Key: not aldığın `accessKey`, başarılı kart → 200, `orderStatus: "Paid"`.
 4. `GET /api/products` → Klavye stoğu 25'ten 23'e, Mouse 40'tan 39'a düştü.
 
 ### 2. Çift tahsilat koruması (idempotency) ⭐
@@ -66,7 +68,7 @@ Mülakat cümlesi: "Kullanıcı butona iki kez basarsa ya da ağ koparsa ve iste
 Denemek için (terminalde, aynı key'le 5 istek aynı anda):
 ```bash
 for i in 1 2 3 4 5; do curl -s -o /dev/null -w "%{http_code}\n" -X POST http://localhost:5080/api/orders/1/payments \
-  -H 'Content-Type: application/json' -H 'Idempotency-Key: yaris-1' \
+  -H 'Content-Type: application/json' -H 'Idempotency-Key: yaris-1' -H 'X-Order-Key: SIPARISIN_ACCESS_KEY_DEGERI' \
   -d '{"cardHolderName":"X","cardNumber":"5528790000000008","expireMonth":"12","expireYear":"2030","cvc":"123"}' & done; wait
 ```
 Beklenen: bir tane `200`, dört tane `409`. Stok sadece bir kez düşer.
@@ -116,13 +118,27 @@ Eğer iki ödeme tam aynı anda gelirse, `RowVersion` (optimistic concurrency) s
 
 ### 6. Admin ve JWT
 1. Token olmadan `GET /api/orders` veya `POST /api/products` → 401.
-2. `POST /api/auth/login` → `{ "username": "admin", "password": "Admin123!" }` → `accessToken` kopyala.
+2. `POST /api/auth/login` → `{ "email": "admin@orderpay.local", "password": "Admin123!" }` → `accessToken` kopyala.
 3. Swagger sağ üstte **Authorize** → token'ı yapıştır (başına "Bearer" yazma, Swagger kendisi ekliyor).
 4. `POST /api/products` → `{ "name": "Webcam", "price": 1200, "stock": 5 }` → 201.
 5. `GET /api/products` → Webcam hemen listede (cache temizlendi).
 6. Yanlış şifreyle login → 401.
 
-### 7. Cache'i gözünle gör (isteğe bağlı)
+### 7. Üyelik ve refresh token
+1. `POST /api/auth/register` ile iki üye aç (A ve B).
+2. A'nın token'ıyla sipariş oluştur, `GET /api/orders/{id}` → A'da 200, B'de 404, token'sız 404. Ödemede de aynısı geçerli.
+3. A'nın `refreshToken`'ı ile `POST /api/auth/refresh` → yeni çift gelir. **Eski** token'ı tekrar gönder → 401, üstelik yeni token da artık çalışmaz.
+4. B ile 5 kez yanlış şifre gir, sonra doğrusunu dene → 15 dakika boyunca yine 401.
+
+Mülakat soruları:
+- **Neden iki token?** "JWT'yi sunucu geri alamaz, o yüzden 15 dakikada ölüyor. Uzun oturumu refresh token sağlıyor, o veritabanında durduğu için çıkışta iptal edebiliyorum."
+- **Refresh token çalınırsa?** "Her token tek kullanımlık. Hırsız ya da gerçek kullanıcı eskisini tekrar kullandığı anda o oturumun tamamını kapatıyorum, ikisi de yeniden giriş yapmak zorunda kalıyor."
+- **Neden 403 değil 404?** "403 'bu sipariş var ama senin değil' demek. Id'leri sırayla deneyen biri kaç sipariş olduğunu öğrenirdi."
+- **Şifre ve token neden farklı hash'leniyor?** "Şifre tahmin edilebilir, o yüzden bilerek yavaş olan PBKDF2. Refresh token 256 bit rastgele, tahmin edilemez, hızlı SHA-256 yeterli."
+- **Kayıtlı olmayan e-postada neden yine hash hesaplıyorsun?** "Yoksa cevap daha hızlı döner ve süreden hangi e-postaların kayıtlı olduğu anlaşılır."
+- **Zayıf yanı ne?** "Biri başkasının e-postasıyla 5 kez yanlış girerek hesabı 15 dakika kilitleyebilir. Süreyi bu yüzden kısa tuttum; sonraki adım CAPTCHA ya da iki aşamalı giriş olur."
+
+### 8. Cache'i gözünle gör (isteğe bağlı)
 ```bash
 docker exec -it orderpay-redis-1 redis-cli keys '*'
 ```

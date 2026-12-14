@@ -7,6 +7,13 @@ public class Order
     public int Id { get; set; }
     public string OrderNumber { get; set; } = string.Empty;
     public string CustomerEmail { get; set; } = string.Empty;
+
+    /// <summary>Siparişi veren üye; misafir siparişinde null.</summary>
+    public int? UserId { get; set; }
+
+    /// <summary>Misafirin kendi siparişine erişmesi için rastgele anahtar. Boşsa anahtarla erişim kapalıdır.</summary>
+    public string AccessKey { get; set; } = string.Empty;
+
     public OrderStatus Status { get; set; } = OrderStatus.Pending;
     public decimal TotalAmount { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

@@ -7,6 +7,7 @@ using OrderPay.Infrastructure.Caching;
 using OrderPay.Infrastructure.Data;
 using OrderPay.Infrastructure.Payments;
 using OrderPay.Infrastructure.Repositories;
+using OrderPay.Infrastructure.Security;
 using OrderPay.Infrastructure.Storage;
 
 namespace OrderPay.Infrastructure;
@@ -29,6 +30,8 @@ public static class DependencyInjection
         services.AddScoped<IProductRepository, ProductRepository>();
         services.AddScoped<IOrderRepository, OrderRepository>();
         services.AddScoped<IPaymentTransactionRepository, PaymentTransactionRepository>();
+        services.AddScoped<IUserRepository, UserRepository>();
+        services.AddSingleton<IPasswordHasher, PasswordHasher>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddSingleton<ICacheService, DistributedCacheService>();
 
@@ -45,6 +48,7 @@ public static class DependencyInjection
         services.AddScoped<ProductService>();
         services.AddScoped<OrderService>();
         services.AddScoped<PaymentService>();
+        services.AddScoped<AuthService>();
 
         return services;
     }

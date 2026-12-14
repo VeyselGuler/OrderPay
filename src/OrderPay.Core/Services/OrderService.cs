@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using OrderPay.Core.Dtos;
 using OrderPay.Core.Entities;
 using OrderPay.Core.Exceptions;
@@ -18,7 +20,8 @@ public class OrderService
         _uow = uow;
     }
 
-    public async Task<OrderDto> CreateAsync(CreateOrderRequest request, CancellationToken ct = default)
+    public async Task<OrderDto> CreateAsync(
+        CreateOrderRequest request, int? userId = null, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(request.CustomerEmail) || !request.CustomerEmail.Contains('@'))
             throw new BusinessRuleException("Geçerli bir e-posta adresi girin.");
@@ -38,6 +41,8 @@ public class OrderService
         var order = new Order
         {
             OrderNumber = GenerateOrderNumber(),
+            UserId = userId,
+            AccessKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)),
             CustomerEmail = request.CustomerEmail.Trim().ToLowerInvariant()
         };
 
@@ -63,15 +68,33 @@ public class OrderService
 
         await _orders.AddAsync(order, ct);
         await _uow.SaveChangesAsync(ct);
+        return order.ToDto() with { AccessKey = order.AccessKey };
+    }
+
+    /// <summary>
+    /// Siparişi sadece sahibi, admin veya erişim anahtarını bilen misafir görebilir. Yetkisi olmayana da 404 dönülür;
+    /// 403 dönseydik id'leri deneyen biri hangi siparişlerin var olduğunu öğrenirdi.
+    /// </summary>
+    public async Task<OrderDto> GetByIdAsync(int id, OrderAccess access, CancellationToken ct = default)
+    {
+        var order = await _orders.GetByIdWithDetailsAsync(id, ct);
+        if (order is null || !CanAccess(order, access))
+            throw new NotFoundException($"Sipariş bulunamadı: {id}");
         return order.ToDto();
     }
 
-    public async Task<OrderDto> GetByIdAsync(int id, CancellationToken ct = default)
+    public async Task<List<OrderDto>> GetMineAsync(int userId, int page, int pageSize, CancellationToken ct = default)
     {
-        var order = await _orders.GetByIdWithDetailsAsync(id, ct)
-                    ?? throw new NotFoundException($"Sipariş bulunamadı: {id}");
-        return order.ToDto();
+        var orders = await _orders.GetByUserAsync(userId, Math.Max(1, page), Math.Clamp(pageSize, 1, 100), ct);
+        return orders.Select(o => o.ToDto()).ToList();
     }
+
+    private static bool CanAccess(Order order, OrderAccess access) =>
+        access.IsAdmin
+        || (order.UserId is not null && order.UserId == access.UserId)
+        || (order.AccessKey.Length > 0 && access.AccessKey is not null
+            && CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(order.AccessKey), Encoding.UTF8.GetBytes(access.AccessKey)));
 
     public async Task<List<OrderDto>> GetPagedAsync(int page, int pageSize, CancellationToken ct = default)
     {

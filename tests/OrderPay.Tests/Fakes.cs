@@ -71,6 +71,9 @@ public class FakeOrderRepository : IOrderRepository
     public Task<List<Order>> GetPagedAsync(int page, int pageSize, CancellationToken ct = default) =>
         Task.FromResult(_s.Orders.Skip((page - 1) * pageSize).Take(pageSize).ToList());
 
+    public Task<List<Order>> GetByUserAsync(int userId, int page, int pageSize, CancellationToken ct = default) =>
+        Task.FromResult(_s.Orders.Where(o => o.UserId == userId).Skip((page - 1) * pageSize).Take(pageSize).ToList());
+
     public Task AddAsync(Order order, CancellationToken ct = default)
     {
         order.Id = _s.Orders.Count + 1;

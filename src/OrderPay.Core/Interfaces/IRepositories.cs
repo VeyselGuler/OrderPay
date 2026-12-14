@@ -27,6 +27,7 @@ public interface IOrderRepository
 {
     Task<Order?> GetByIdWithDetailsAsync(int id, CancellationToken ct = default);
     Task<List<Order>> GetPagedAsync(int page, int pageSize, CancellationToken ct = default);
+    Task<List<Order>> GetByUserAsync(int userId, int page, int pageSize, CancellationToken ct = default);
     Task AddAsync(Order order, CancellationToken ct = default);
 }
 

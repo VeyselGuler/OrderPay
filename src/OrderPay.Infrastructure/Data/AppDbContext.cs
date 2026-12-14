@@ -12,6 +12,9 @@ public class AppDbContext : DbContext
     public DbSet<OrderItem> OrderItems => Set<OrderItem>();
     public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
 
+    public DbSet<User> Users => Set<User>();
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+
     protected override void OnModelCreating(ModelBuilder b)
     {
         b.Entity<Product>(e =>
@@ -33,9 +36,29 @@ public class AppDbContext : DbContext
             e.Property(o => o.TotalAmount).HasPrecision(18, 2);
             e.Property(o => o.Status).HasConversion<string>().HasMaxLength(20);
             e.Property(o => o.RowVersion).IsRowVersion();
+            e.Property(o => o.AccessKey).HasMaxLength(64).IsRequired().HasDefaultValue(string.Empty);
+            e.HasOne<User>().WithMany().HasForeignKey(o => o.UserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(o => new { o.UserId, o.CreatedAt });
             e.Ignore(o => o.CanBePaid);
             e.HasMany(o => o.Items).WithOne().HasForeignKey(i => i.OrderId).OnDelete(DeleteBehavior.Cascade);
             e.HasMany(o => o.Payments).WithOne().HasForeignKey(p => p.OrderId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<User>(e =>
+        {
+            e.Property(u => u.Email).HasMaxLength(256).IsRequired();
+            e.HasIndex(u => u.Email).IsUnique();
+            e.Property(u => u.FullName).HasMaxLength(100).IsRequired();
+            e.Property(u => u.PasswordHash).HasMaxLength(500).IsRequired();
+            e.Property(u => u.Role).HasMaxLength(20).IsRequired();
+        });
+
+        b.Entity<RefreshToken>(e =>
+        {
+            e.Property(t => t.TokenHash).HasMaxLength(64).IsRequired();
+            e.HasIndex(t => t.TokenHash).IsUnique();
+            e.HasIndex(t => t.FamilyId);
+            e.HasOne(t => t.User).WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         b.Entity<OrderItem>(e =>

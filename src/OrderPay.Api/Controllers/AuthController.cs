@@ -1,11 +1,8 @@
-using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
-using System.Security.Cryptography;
-using System.Text;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Options;
-using Microsoft.IdentityModel.Tokens;
+using Microsoft.AspNetCore.RateLimiting;
 using OrderPay.Api.Auth;
+using OrderPay.Core.Dtos;
+using OrderPay.Core.Services;
 
 namespace OrderPay.Api.Controllers;
 
@@ -13,43 +10,35 @@ namespace OrderPay.Api.Controllers;
 [Route("api/auth")]
 public class AuthController : ControllerBase
 {
-    private readonly JwtOptions _jwt;
-    private readonly AdminOptions _admin;
+    private readonly AuthService _auth;
+    public AuthController(AuthService auth) => _auth = auth;
 
-    public AuthController(IOptions<JwtOptions> jwt, IOptions<AdminOptions> admin)
-    {
-        _jwt = jwt.Value;
-        _admin = admin.Value;
-    }
+    /// <summary>Müşteri hesabı açar ve oturum başlatır.</summary>
+    [HttpPost("register")]
+    [EnableRateLimiting(RateLimits.Sensitive)]
+    public Task<AuthResponse> Register(RegisterRequest request, CancellationToken ct) => _auth.RegisterAsync(request, ct);
 
-    public record LoginRequest(string Username, string Password);
-    public record LoginResponse(string AccessToken, DateTime ExpiresAt);
-
-    /// <summary>Admin girişi; ürün ekleme ve sipariş listeleme için JWT döner.</summary>
+    /// <summary>Müşteri ve admin girişi. 5 hatalı denemede hesap 15 dakika kilitlenir.</summary>
     [HttpPost("login")]
-    [ProducesResponseType(typeof(LoginResponse), StatusCodes.Status200OK)]
+    [EnableRateLimiting(RateLimits.Sensitive)]
+    [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public ActionResult<LoginResponse> Login(LoginRequest request)
+    public async Task<ActionResult<AuthResponse>> Login(LoginRequest request, CancellationToken ct) =>
+        await _auth.LoginAsync(request, ct) is { } session ? session : Unauthorized();
+
+    /// <summary>Refresh token ile yeni token çifti verir. Her refresh token bir kez kullanılır.</summary>
+    [HttpPost("refresh")]
+    [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<ActionResult<AuthResponse>> Refresh(RefreshRequest request, CancellationToken ct) =>
+        await _auth.RefreshAsync(request.RefreshToken, ct) is { } session ? session : Unauthorized();
+
+    /// <summary>Oturumu sunucuda da kapatır: refresh token artık kullanılamaz.</summary>
+    [HttpPost("logout")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> Logout(RefreshRequest request, CancellationToken ct)
     {
-        if (!SecureEquals(request.Username, _admin.Username) || !SecureEquals(request.Password, _admin.Password))
-            return Unauthorized();
-
-        var expires = DateTime.UtcNow.AddMinutes(_jwt.ExpiresMinutes);
-        var claims = new[]
-        {
-            new Claim(JwtRegisteredClaimNames.Sub, request.Username),
-            new Claim(ClaimTypes.Role, "Admin"),
-            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
-        };
-
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_jwt.Key));
-        var token = new JwtSecurityToken(_jwt.Issuer, _jwt.Audience, claims,
-            expires: expires, signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
-
-        return Ok(new LoginResponse(new JwtSecurityTokenHandler().WriteToken(token), expires));
+        await _auth.LogoutAsync(request.RefreshToken, ct);
+        return NoContent();
     }
-
-    // Sabit süreli karşılaştırma: zamanlama saldırısıyla şifre tahminini zorlaştırır.
-    private static bool SecureEquals(string? a, string b) =>
-        CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a ?? string.Empty), Encoding.UTF8.GetBytes(b));
 }

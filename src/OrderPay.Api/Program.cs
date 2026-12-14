@@ -1,12 +1,15 @@
 using System.Text.Json.Serialization;
 using System.Reflection;
 using System.Text;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using OrderPay.Api.Auth;
 using OrderPay.Api.Middleware;
+using OrderPay.Core.Services;
 using OrderPay.Infrastructure;
 using OrderPay.Infrastructure.Data;
 using OrderPay.Infrastructure.Storage;
@@ -39,6 +42,18 @@ builder.Services
         };
     });
 builder.Services.AddAuthorization();
+builder.Services.AddSingleton<OrderPay.Core.Interfaces.IAccessTokenIssuer, JwtIssuer>();
+
+// --- İstek sınırı: giriş, kayıt ve ödeme uçlarına IP başına dakikada en fazla N istek ---
+// Mağaza tüm müşteriler adına tek IP'den geldiği için sınır geniş; müşteri başına dar sınır mağazanın kendisinde.
+var sensitivePerMinute = builder.Configuration.GetValue("RateLimit:SensitivePerMinute", 100);
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    o.AddPolicy(RateLimits.Sensitive, http => RateLimitPartition.GetFixedWindowLimiter(
+        http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = sensitivePerMinute, Window = TimeSpan.FromMinutes(1) }));
+});
 
 // --- API + Swagger ---
 builder.Services.AddControllers()
@@ -93,6 +108,7 @@ app.UseStaticFiles(new StaticFileOptions
 
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter();
 
 app.MapControllers();
 app.MapHealthChecks("/health");
@@ -114,6 +130,8 @@ static async Task InitializeDatabaseAsync(WebApplication app)
         try
         {
             await DatabaseInitializer.InitializeAsync(db);
+            var admin = scope.ServiceProvider.GetRequiredService<IOptions<AdminOptions>>().Value;
+            await scope.ServiceProvider.GetRequiredService<AuthService>().EnsureAdminAsync(admin.Email, admin.Password);
             logger.LogInformation("Veritabanı hazır.");
             return;
         }

@@ -19,9 +19,11 @@ ve **ödeme alınıp sipariş tamamlanamazsa otomatik iade**.
 - **Ürün yönetimi:** Düzenleme, stok, satıştan kaldırma. Admin formu açıkken ürün satılırsa eski stok yeni stoğu ezmez: istemci okuduğu `version`'ı geri gönderir, değiştiyse 409 döner.
 - **Güvenli görsel yükleme:** Dosya türü adından değil ilk baytlarından anlaşılır (SVG/HTML reddedilir), dosya adını sunucu üretir, boyut 2 MB ile sınırlı. `IImageStorage` ile S3/Azure Blob'a geçiş tek sınıf.
 - **EF Core migration'ları:** Şema veri kaybetmeden büyür. `EnsureCreated` ile oluşmuş eski veritabanları ilk açılışta baseline alınarak yükseltilir.
-- **JWT kimlik doğrulama:** Ürün ekleme ve sipariş listeleme sadece Admin rolüne açık.
+- **Üyelik ve oturum:** Şifreler PBKDF2 ile hash'lenir (ASP.NET Core Identity'nin `PasswordHasher`'ı). 15 dakikalık JWT ve 14 günlük, tek kullanımlık refresh token; kullanılmış token tekrar gelirse o oturumun tüm token'ları iptal edilir. Veritabanında token'ın kendisi değil SHA-256 özeti durur.
+- **Sipariş gizliliği:** Siparişi sadece sahibi, admin ya da erişim anahtarını (`X-Order-Key`) taşıyan misafir görebilir ve ödeyebilir. Diğer herkese 404 döner.
+- **Deneme saldırılarına karşı:** 5 hatalı girişte hesap 15 dakika kilitlenir; giriş, kayıt ve ödemede IP başına istek sınırı vardır (429).
 - **Merkezi hata yönetimi:** Tüm hatalar RFC 7807 `ProblemDetails` formatında döner (404 / 400 / 409 / 500).
-- **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (32 test).
+- **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (39 test).
 - **Docker Compose:** API + SQL Server + Redis tek komutla ayağa kalkar.
 
 ## Ödeme akışı
@@ -75,8 +77,9 @@ Tüm endpoint'ler, test verileri ve adım adım senaryolar: [docs/API-REHBERI.md
 |---|---|
 | Ürünler | `GET /api/products` |
 | Sipariş | `POST /api/orders` → `{ "customerEmail": "a@b.com", "items": [{ "productId": 1, "quantity": 2 }] }` |
-| Ödeme | `POST /api/orders/1/payments` + `Idempotency-Key` başlığı |
-| Admin girişi | `POST /api/auth/login` → `admin` / `Admin123!` |
+| Ödeme | `POST /api/orders/1/payments` + `Idempotency-Key` ve siparişte dönen `accessKey` ile `X-Order-Key` başlığı |
+| Üye ol | `POST /api/auth/register` → `{ "fullName": "Ada", "email": "ada@test.com", "password": "en-az-8-karakter" }` |
+| Admin girişi | `POST /api/auth/login` → `admin@orderpay.local` / `Admin123!` |
 
 **Test kartları (Fake sağlayıcı):**
 
@@ -96,7 +99,8 @@ C# · .NET 8 · ASP.NET Core Web API · Entity Framework Core · SQL Server · R
 
 ## Notlar
 
-- Admin kullanıcısı demo amaçlı `appsettings.json` içinde. Gerçek projede ASP.NET Identity ve hash'lenmiş şifre kullanılır, gizli anahtarlar ortam değişkeninden veya Key Vault'tan okunur.
+- Admin hesabı ilk açılışta `appsettings.json` içindeki demo bilgilerle oluşturulur. Canlıda `Admin__Email`, `Admin__Password` ve `Jwt__Key` ortam değişkeninden verilmeli.
+- E-posta doğrulaması henüz yok; bu yüzden aynı e-postayla verilmiş eski misafir siparişleri yeni hesaba bağlanmaz.
 - Migration'lar uygulama açılışında çalışır. Birden fazla sunucuya çıkıldığında bu adım deploy sürecine taşınmalı.
 - Yeni migration: `dotnet ef migrations add <Ad> -p src/OrderPay.Infrastructure -s src/OrderPay.Api -o Data/Migrations`
 - Sıradaki adımlar: [docs/YOL-HARITASI.md](docs/YOL-HARITASI.md)

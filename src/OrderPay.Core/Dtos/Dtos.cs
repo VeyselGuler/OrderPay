@@ -40,7 +40,11 @@ public record OrderDto(
     decimal TotalAmount,
     DateTime CreatedAt,
     DateTime? PaidAt,
-    List<OrderItemDto> Items);
+    List<OrderItemDto> Items,
+    string? AccessKey = null); // Sadece sipariş oluşturulurken bir kez döner
+
+/// <summary>Siparişe kim erişmek istiyor: üye, admin ya da elinde erişim anahtarı olan misafir.</summary>
+public record OrderAccess(int? UserId, bool IsAdmin, string? AccessKey);
 
 public record PayOrderRequest(
     string CardHolderName,
