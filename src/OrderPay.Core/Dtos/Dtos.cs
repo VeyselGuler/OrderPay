@@ -30,7 +30,7 @@ public record OrderItemRequest(int ProductId, int Quantity);
 
 public record ShippingAddressDto(string FullName, string Phone, string City, string District, string AddressLine);
 
-public record CreateOrderRequest(string CustomerEmail, List<OrderItemRequest> Items, ShippingAddressDto ShippingAddress);
+public record CreateOrderRequest(string CustomerEmail, List<OrderItemRequest> Items, ShippingAddressDto ShippingAddress, string? CouponCode = null);
 
 public record OrderItemDto(int ProductId, string ProductName, decimal UnitPrice, int Quantity, decimal LineTotal);
 
@@ -39,7 +39,9 @@ public record OrderDto(
     string OrderNumber,
     string CustomerEmail,
     OrderStatus Status,
-    decimal TotalAmount,
+    string? CouponCode,
+    decimal DiscountAmount,
+    decimal TotalAmount, // Ödenecek tutar, indirim düşülmüş
     DateTime CreatedAt,
     DateTime? PaidAt,
     List<OrderItemDto> Items,

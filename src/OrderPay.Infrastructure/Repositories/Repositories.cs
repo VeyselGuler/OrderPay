@@ -77,8 +77,49 @@ public class OrderRepository : IOrderRepository
             .Take(pageSize)
             .ToListAsync(ct);
 
+    public Task<List<PartnerCommissionDto>> GetCommissionsAsync(DateTime deliveredBefore, CancellationToken ct = default) =>
+        _db.Orders
+            .Where(o => o.PartnerName != null && o.PaidAt != null
+                        && o.Status != OrderStatus.Cancelled && o.Status != OrderStatus.Returned)
+            .GroupBy(o => o.PartnerName!)
+            .OrderBy(g => g.Key)
+            .Select(g => new PartnerCommissionDto(
+                g.Key,
+                g.Count(),
+                g.Sum(o => o.TotalAmount),
+                g.Sum(o => o.Status == OrderStatus.Delivered && o.DeliveredAt < deliveredBefore ? 0 : o.CommissionAmount),
+                g.Sum(o => o.Status == OrderStatus.Delivered && o.DeliveredAt < deliveredBefore ? o.CommissionAmount : 0)))
+            .ToListAsync(ct);
+
     public async Task AddAsync(Order order, CancellationToken ct = default) =>
         await _db.Orders.AddAsync(order, ct);
+}
+
+public class CouponRepository : ICouponRepository
+{
+    private readonly AppDbContext _db;
+    public CouponRepository(AppDbContext db) => _db = db;
+
+    public Task<Coupon?> GetByCodeAsync(string code, CancellationToken ct = default) =>
+        _db.Coupons.AsNoTracking().FirstOrDefaultAsync(c => c.Code == code, ct);
+
+    public Task<Coupon?> GetByIdAsync(int id, CancellationToken ct = default) =>
+        _db.Coupons.FirstOrDefaultAsync(c => c.Id == id, ct);
+
+    public Task<List<Coupon>> GetAllAsync(CancellationToken ct = default) =>
+        _db.Coupons.AsNoTracking().OrderByDescending(c => c.Id).ToListAsync(ct);
+
+    public async Task AddAsync(Coupon coupon, CancellationToken ct = default) =>
+        await _db.Coupons.AddAsync(coupon, ct);
+
+    public async Task<bool> TryUseAsync(int couponId, CancellationToken ct = default) =>
+        await _db.Coupons
+            .Where(c => c.Id == couponId && (c.MaxUses == null || c.UsedCount < c.MaxUses))
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.UsedCount, c => c.UsedCount + 1), ct) == 1;
+
+    public Task ReleaseAsync(int couponId, CancellationToken ct = default) =>
+        _db.Coupons.Where(c => c.Id == couponId && c.UsedCount > 0)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.UsedCount, c => c.UsedCount - 1), ct);
 }
 
 public class PaymentTransactionRepository : IPaymentTransactionRepository

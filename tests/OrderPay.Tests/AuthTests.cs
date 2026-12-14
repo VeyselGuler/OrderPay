@@ -19,7 +19,7 @@ public class AuthTests
         var uow = new FakeUnitOfWork(_store);
         _auth = new AuthService(_users, new FakeHasher(), new FakeIssuer(), uow);
         _store.Products.Add(new Product { Id = 1, Name = "Klavye", Price = 100m, Stock = 5 });
-        _orders = new OrderService(new FakeOrderRepository(_store), new FakeProductRepository(_store), uow);
+        _orders = new OrderService(new FakeOrderRepository(_store), new FakeProductRepository(_store), new FakeCouponRepository(_store), uow);
     }
 
     private Task<AuthResponse> Register() => _auth.RegisterAsync(new RegisterRequest("Ayşe Yılmaz", "Ayse@Test.com", "gizli-sifre"));

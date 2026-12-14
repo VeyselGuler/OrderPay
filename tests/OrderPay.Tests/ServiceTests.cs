@@ -30,8 +30,8 @@ public class ServiceTests
         var orderRepo = new FakeOrderRepository(_store);
         var uow = new FakeUnitOfWork(_store);
 
-        _orders = new OrderService(orderRepo, productRepo, uow);
-        _payments = new PaymentService(orderRepo, productRepo, new FakePaymentRepository(_store), _provider, uow, _cache);
+        _orders = new OrderService(orderRepo, productRepo, new FakeCouponRepository(_store), uow);
+        _payments = new PaymentService(orderRepo, productRepo, new FakeCouponRepository(_store), new FakePaymentRepository(_store), _provider, uow, _cache);
         _productService = new ProductService(productRepo, uow, _cache, _images);
     }
 

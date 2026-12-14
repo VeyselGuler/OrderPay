@@ -31,7 +31,8 @@ Bu API'yi kullanan mağaza arayüzü: [OrderPay.Web](https://github.com/VeyselGu
 - **Merkezi hata yönetimi:** Tüm hatalar RFC 7807 `ProblemDetails` formatında döner (404 / 400 / 409 / 500).
 - **Sipariş süreci:** Teslimat adresi siparişe kopyalanır. Durumlar (hazırlanıyor, kargoda, teslim edildi, iade) tek bir geçiş tablosundan geçer, adım atlanamaz ve her adım sipariş geçmişine yazılır.
 - **İptal ve iade:** Önce karar, stok ve "iade borcu" tek transaction'da kaydedilir, sonra ödeme sağlayıcısı çağrılır. Böylece aynı anda gelen iki iptal parayı iki kez iade edemez; sağlayıcı cevap vermezse borç `RefundPending` olarak görünür kalır ve tekrar denenebilir.
-- **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (69 test).
+- **Kupon ve komisyon:** Yüzde veya sabit indirim, alt sepet tutarı, son tarih, kullanım limiti. Son kullanım hakkına aynı anda gelen ödemelerden sadece biri geçer (stokla aynı koşullu `UPDATE`). Satış ortağının komisyonu sipariş anında hesaplanıp siparişe yazılır, iade süresi dolunca kesinleşir.
+- **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (91 test).
 - **CI (GitHub Actions):** Her push'ta testler, eksik migration kontrolü ve gerçek SQL Server + Redis ile kayıttan ödemeye uçtan uca deneme (`tests/smoke.sh`).
 - **Docker Compose:** API + SQL Server + Redis tek komutla ayağa kalkar.
 
@@ -94,6 +95,8 @@ Tüm endpoint'ler, test verileri ve adım adım senaryolar: [docs/API-REHBERI.md
 | Sipariş | `POST /api/orders` → `{ "customerEmail": "a@b.com", "items": [{ "productId": 1, "quantity": 2 }], "shippingAddress": { "fullName": "Ayşe Yılmaz", "phone": "0532 123 45 67", "city": "İstanbul", "district": "Kadıköy", "addressLine": "Moda Cad. No: 1" } }` |
 | Ödeme | `POST /api/orders/1/payments` + `Idempotency-Key` ve siparişte dönen `accessKey` ile `X-Order-Key` başlığı |
 | İptal / iade isteği | `POST /api/orders/1/cancel` veya `/return` → `{ "reason": "Vazgeçtim" }` + `X-Order-Key` |
+| Kupon | Sipariş gövdesine `"couponCode": "INDIRIM10"`; önizleme: `GET /api/coupons/INDIRIM10?subtotal=1000` |
+| Kupon yönetimi (Admin) | `GET/POST /api/admin/coupons`, `PUT /api/admin/coupons/1/active`, `GET /api/admin/commissions` |
 | Mağaza adımları (Admin) | `POST /api/admin/orders/1/prepare`, `/ship`, `/deliver`, `/return-decision`, `/retry-refund` |
 | Üye ol | `POST /api/auth/register` → `{ "fullName": "Ada", "email": "ada@test.com", "password": "en-az-8-karakter" }` |
 | Admin girişi | `POST /api/auth/login` → `admin@orderpay.local` / `Admin123!` |

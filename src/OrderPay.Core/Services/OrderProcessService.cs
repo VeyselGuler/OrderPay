@@ -16,13 +16,16 @@ public class OrderProcessService
     private const int MaxNoteLength = 300;
     private readonly IOrderRepository _orders;
     private readonly IProductRepository _products;
+    private readonly ICouponRepository _coupons;
     private readonly IPaymentProvider _provider;
     private readonly IUnitOfWork _uow;
     private readonly ICacheService _cache;
 
     public OrderProcessService(
-        IOrderRepository orders, IProductRepository products, IPaymentProvider provider, IUnitOfWork uow, ICacheService cache)
+        IOrderRepository orders, IProductRepository products, ICouponRepository coupons, IPaymentProvider provider,
+        IUnitOfWork uow, ICacheService cache)
     {
+        _coupons = coupons;
         _orders = orders;
         _products = products;
         _provider = provider;
@@ -38,10 +41,10 @@ public class OrderProcessService
                 ? "Siparişin hazırlanıyor, artık buradan iptal edilemez. Teslim aldıktan sonra iade isteyebilirsin."
                 : "Bu sipariş artık iptal edilemez.");
 
-        // Stok sadece ödeme alınırken düşer; ödenmemiş siparişin iptalinde geri eklenecek stok yoktur.
-        var restock = order.Status is OrderStatus.Paid or OrderStatus.Preparing;
+        // Stok ve kupon hakkı sadece ödeme alınırken düşer; ödenmemiş siparişin iptalinde geri eklenecek bir şey yoktur.
+        var wasPaid = order.Status is OrderStatus.Paid or OrderStatus.Preparing;
         Move(order, OrderStatus.Cancelled, reason);
-        return await CloseAndRefundAsync(order, restock, ct);
+        return await CloseAndRefundAsync(order, restock: wasPaid, releaseCoupon: wasPaid, ct);
     }
 
     public async Task<OrderDto> RequestReturnAsync(int id, OrderAccess access, string? reason, CancellationToken ct = default)
@@ -106,7 +109,7 @@ public class OrderProcessService
         }
 
         Move(order, OrderStatus.Returned, request.Note);
-        return await CloseAndRefundAsync(order, request.Restock, ct);
+        return await CloseAndRefundAsync(order, request.Restock, releaseCoupon: false, ct);
     }
 
     /// <summary>Sağlayıcıya ulaşılamadığı için bekleyen iadeyi tekrar dener.</summary>
@@ -125,7 +128,7 @@ public class OrderProcessService
     /// Tersi olsaydı: iki iptal isteği aynı anda parayı iki kez iade edebilir ya da para iade edilip
     /// sipariş "ödendi" kalabilirdi. Bu sırada uygulama kapansa bile borç RefundPending olarak görünür kalır.
     /// </summary>
-    private async Task<OrderDto> CloseAndRefundAsync(Order order, bool restock, CancellationToken ct)
+    private async Task<OrderDto> CloseAndRefundAsync(Order order, bool restock, bool releaseCoupon, CancellationToken ct)
     {
         foreach (var payment in order.Payments.Where(p => p.Status == PaymentStatus.Success))
             payment.Status = PaymentStatus.RefundPending;
@@ -134,10 +137,12 @@ public class OrderProcessService
         {
             if (restock)
             {
-                // Ödemeyle aynı kilit sırası (ürün id'sine göre, sonra sipariş): deadlock olmaz.
+                // Ödemeyle aynı kilit sırası (ürün id'sine göre, sonra kupon, sonra sipariş): deadlock olmaz.
                 foreach (var item in order.Items.OrderBy(i => i.ProductId))
                     await _products.IncreaseStockAsync(item.ProductId, item.Quantity, ct);
             }
+            if (releaseCoupon && order.CouponId is { } couponId)
+                await _coupons.ReleaseAsync(couponId, ct);
             await _uow.SaveChangesAsync(ct);
         }, ct);
 

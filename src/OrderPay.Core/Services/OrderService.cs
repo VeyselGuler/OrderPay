@@ -10,10 +10,12 @@ public class OrderService
 {
     private readonly IOrderRepository _orders;
     private readonly IProductRepository _products;
+    private readonly ICouponRepository _coupons;
     private readonly IUnitOfWork _uow;
 
-    public OrderService(IOrderRepository orders, IProductRepository products, IUnitOfWork uow)
+    public OrderService(IOrderRepository orders, IProductRepository products, ICouponRepository coupons, IUnitOfWork uow)
     {
+        _coupons = coupons;
         _orders = orders;
         _products = products;
         _uow = uow;
@@ -65,10 +67,26 @@ public class OrderService
         }
 
         order.TotalAmount = order.Items.Sum(i => i.LineTotal);
+        if (!string.IsNullOrWhiteSpace(request.CouponCode))
+            await ApplyCouponAsync(order, request.CouponCode, ct);
 
         await _orders.AddAsync(order, ct);
         await _uow.SaveChangesAsync(ct);
         return order.ToDto() with { AccessKey = order.AccessKey };
+    }
+
+    /// <summary>
+    /// Kullanım hakkı burada değil ödeme alınırken düşer (stok gibi); yoksa yarım bırakılan siparişler kuponu tüketirdi.
+    /// </summary>
+    private async Task ApplyCouponAsync(Order order, string code, CancellationToken ct)
+    {
+        var coupon = await _coupons.GetByCodeAsync(CouponRules.NormalizeCode(code), ct);
+        order.DiscountAmount = CouponRules.Discount(coupon, order.TotalAmount, DateTime.UtcNow);
+        order.TotalAmount -= order.DiscountAmount;
+        order.CouponId = coupon!.Id;
+        order.CouponCode = coupon.Code;
+        order.PartnerName = coupon.PartnerName;
+        order.CommissionAmount = CouponRules.Percent(order.TotalAmount, coupon.CommissionRate);
     }
 
     /// <summary>Siparişi sadece sahibi, admin veya erişim anahtarını bilen misafir görebilir.</summary>

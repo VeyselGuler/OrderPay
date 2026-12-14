@@ -13,7 +13,7 @@ namespace OrderPay.Core.Services;
 /// 3. Anahtar REZERVE edilir: "Processing" durumunda bir ödeme kaydı veritabanına yazılır. IdempotencyKey üzerindeki
 ///    unique index sayesinde aynı anahtarla aynı anda gelen ikinci istek bu adımda düşer ve karta hiç gitmez.
 /// 4. Ödeme sağlayıcısından tahsilat yapılır (veritabanı transaction'ı DIŞINDA, çünkü dış servis yavaş olabilir).
-/// 5. Sonuç tek bir transaction içinde işlenir: başarılıysa stok düşülür ve sipariş "Paid" olur,
+/// 5. Sonuç tek bir transaction içinde işlenir: başarılıysa stok ve kupon hakkı düşülür, sipariş "Paid" olur,
 ///    başarısızsa sipariş "PaymentFailed" olur. Rezerve edilen kayıt sonuçla güncellenir.
 /// 6. Ödeme alındıktan sonra stok yetmezse veya sipariş başka bir istekle ödenmişse ödeme iade edilir,
 ///    böylece müşteri parası ürünsüz kalmaz.
@@ -24,6 +24,7 @@ public class PaymentService
 {
     private readonly IOrderRepository _orders;
     private readonly IProductRepository _products;
+    private readonly ICouponRepository _coupons;
     private readonly IPaymentTransactionRepository _payments;
     private readonly IPaymentProvider _provider;
     private readonly IUnitOfWork _uow;
@@ -32,6 +33,7 @@ public class PaymentService
     public PaymentService(
         IOrderRepository orders,
         IProductRepository products,
+        ICouponRepository coupons,
         IPaymentTransactionRepository payments,
         IPaymentProvider provider,
         IUnitOfWork uow,
@@ -39,6 +41,7 @@ public class PaymentService
     {
         _orders = orders;
         _products = products;
+        _coupons = coupons;
         _payments = payments;
         _provider = provider;
         _uow = uow;
@@ -69,6 +72,8 @@ public class PaymentService
 
         var products = await _products.GetByIdsAsync(order.Items.Select(i => i.ProductId), ct);
         EnsureStock(order, products);
+        if (order.CouponId is { } usedCoupon && await _coupons.GetByIdAsync(usedCoupon, ct) is { } coupon)
+            CouponRules.EnsureHasUsesLeft(coupon);
 
         // 3) Anahtarı rezerve et. Kontrol (1) ile kayıt arasında başka bir istek araya girebilir;
         //    bu yarışı uygulama kodu değil, veritabanındaki unique index çözer.
@@ -128,6 +133,9 @@ public class PaymentService
                         if (!await _products.TryDecreaseStockAsync(item.ProductId, item.Quantity, CancellationToken.None))
                             throw new BusinessRuleException($"'{item.ProductName}' için yeterli stok kalmadı.");
                     }
+
+                    if (order.CouponId is { } couponId && !await _coupons.TryUseAsync(couponId, CancellationToken.None))
+                        throw new BusinessRuleException("Kuponun kullanım hakkı bu sırada doldu.");
 
                     order.Status = OrderStatus.Paid;
                     order.PaidAt = DateTime.UtcNow;

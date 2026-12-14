@@ -25,9 +25,9 @@ public class OrderProcessTests
         var products = new FakeProductRepository(_store);
         var uow = new FakeUnitOfWork(_store);
         var cache = new FakeCache();
-        _orders = new OrderService(orders, products, uow);
-        _payments = new PaymentService(orders, products, new FakePaymentRepository(_store), _provider, uow, cache);
-        _process = new OrderProcessService(orders, products, _provider, uow, cache);
+        _orders = new OrderService(orders, products, new FakeCouponRepository(_store), uow);
+        _payments = new PaymentService(orders, products, new FakeCouponRepository(_store), new FakePaymentRepository(_store), _provider, uow, cache);
+        _process = new OrderProcessService(orders, products, new FakeCouponRepository(_store), _provider, uow, cache);
     }
 
     private int Stock => _store.Products.Single().Stock;

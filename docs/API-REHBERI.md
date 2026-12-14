@@ -15,11 +15,14 @@ Swagger: http://localhost:8080/swagger (Docker ile). Rider'dan çalıştırırsa
 | 5b | `GET /api/orders/mine` | Üyenin kendi siparişleri (sayfalı). | Giriş yapan |
 | 6 | `GET /api/orders?page=1&pageSize=20` | Siparişleri sayfalı listeler (pageSize en fazla 100). Filtreler: `status=Paid`, `refundPending=true`. | **Admin** |
 | 7 | `POST /api/orders/{id}/payments` | Siparişi öder. `Idempotency-Key` başlığı zorunlu. Başarılıysa stok düşer, sipariş `Paid` olur. | Sahibi, admin veya `X-Order-Key` |
+| 7a | `GET /api/coupons/{code}?subtotal=1000` | Sepet için indirim önizlemesi. Geçersizse nedeniyle 400. Siparişe `couponCode` alanıyla eklenir. | Herkes |
 | 7b | `POST /api/orders/{id}/cancel` | İptal eder. Ödendiyse stok geri eklenir ve para iade edilir. Hazırlanmaya başlayan siparişi sadece admin iptal edebilir. | Sahibi, admin veya `X-Order-Key` |
 | 7c | `POST /api/orders/{id}/return` | Teslimden sonraki 14 gün içinde iade ister. `reason` zorunlu. | Sahibi, admin veya `X-Order-Key` |
 | 7d | `POST /api/admin/orders/{id}/prepare`, `/ship`, `/deliver` | Hazırla, kargoya ver (`carrier`, `trackingNumber`), teslim et. Sırası gelmeyen adım 400. | **Admin** |
 | 7e | `POST /api/admin/orders/{id}/return-decision` | `{ "approve": true, "restock": true, "note": null }`. Onayda para iade edilir, redde `note` zorunlu. | **Admin** |
 | 7f | `POST /api/admin/orders/{id}/retry-refund` | Sağlayıcı cevap vermediği için bekleyen para iadesini tekrar dener. | **Admin** |
+| 7g | `GET/POST /api/admin/coupons`, `PUT /api/admin/coupons/{id}/active` | Kupon listesi, yeni kupon, açma ve kapatma. | **Admin** |
+| 7h | `GET /api/admin/commissions` | Satış ortaklarının bekleyen ve kesinleşen komisyonu. | **Admin** |
 | 8 | `POST /api/auth/register` | Müşteri hesabı açar ve giriş yapar. | Herkes |
 | 9 | `POST /api/auth/login` | Üye ve admin girişi. 15 dakikalık JWT ve 14 günlük refresh token döner. | Herkes |
 | 10 | `POST /api/auth/refresh` | Refresh token'ı yenisiyle değiştirir. Her token bir kez kullanılır. | Refresh token |
@@ -159,7 +162,17 @@ Pending / PaymentFailed ──ödeme──> Paid ──> Preparing ──> Shipp
 
 **Sağlayıcı cevap vermezse?** Sipariş iptal kalır, ödeme `RefundPending` olur ve admin listesinde görünür. Bilinen sınır: sağlayıcı iadeyi yapıp cevabı yolda kaybolduysa tekrar denemek "zaten iade edilmiş" hatası döner ve kayıt bekliyor görünür; bu durumda sağlayıcı panelinden bakmak gerekir. Webhook adımıyla otomatikleşecek.
 
-### 9. Cache'i gözünle gör (isteğe bağlı)
+### 9. Kupon ve komisyon
+
+1. Admin token'ıyla `POST /api/admin/coupons` → `{ "code": "INDIRIM10", "discountType": "Percent", "value": 10, "maxUses": 1, "partnerName": "Ayşe", "commissionRate": 5 }`.
+2. `couponCode: "indirim10"` ile iki sipariş oluştur: ikisinde de indirim görünür, `usedCount` hâlâ 0.
+3. İlkini öde → `usedCount` 1 olur. İkincisini öde → 400, karta hiç gidilmez.
+
+**Hak neden siparişte değil ödemede düşüyor?** Siparişte düşseydi, ödemeden vazgeçen müşteriler kuponu tüketirdi. Son hakka aynı anda iki ödeme gelirse `UPDATE ... WHERE UsedCount < MaxUses` sadece birinde satır günceller; diğerinin parası iade edilir.
+
+**Komisyon neden siparişe kopyalanıyor?** Oran sonradan değişse de geçmiş siparişin borcu değişmemeli. Teslimden 14 gün sonra kesinleşir; iptal ve iade edilen sipariş komisyon kazandırmaz. Ortağa yapılan ödemenin takibi henüz yok.
+
+### 10. Cache'i gözünle gör (isteğe bağlı)
 ```bash
 docker exec -it orderpay-redis-1 redis-cli keys '*'
 ```

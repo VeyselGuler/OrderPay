@@ -15,6 +15,7 @@ public static class TestData
 public class FakeStore
 {
     public List<Product> Products { get; } = new();
+    public List<Coupon> Coupons { get; } = new();
     public List<Order> Orders { get; } = new();
     public List<PaymentTransaction> Payments { get; } = new();
     public int SaveCount { get; set; }
@@ -73,6 +74,42 @@ public class FakeProductRepository : IProductRepository
     }
 }
 
+public class FakeCouponRepository : ICouponRepository
+{
+    private readonly FakeStore _s;
+    public FakeCouponRepository(FakeStore s) => _s = s;
+
+    public Task<Coupon?> GetByCodeAsync(string code, CancellationToken ct = default) =>
+        Task.FromResult(_s.Coupons.FirstOrDefault(c => c.Code == code));
+
+    public Task<Coupon?> GetByIdAsync(int id, CancellationToken ct = default) =>
+        Task.FromResult(_s.Coupons.FirstOrDefault(c => c.Id == id));
+
+    public Task<List<Coupon>> GetAllAsync(CancellationToken ct = default) => Task.FromResult(_s.Coupons.ToList());
+
+    public Task AddAsync(Coupon coupon, CancellationToken ct = default)
+    {
+        if (_s.Coupons.Any(c => c.Code == coupon.Code)) throw new DuplicateKeyException("Bu kayıt zaten mevcut.");
+        coupon.Id = _s.Coupons.Count + 1;
+        _s.Coupons.Add(coupon);
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> TryUseAsync(int couponId, CancellationToken ct = default)
+    {
+        var coupon = _s.Coupons.Single(c => c.Id == couponId);
+        if (coupon.UsedCount >= coupon.MaxUses) return Task.FromResult(false);
+        coupon.UsedCount++;
+        return Task.FromResult(true);
+    }
+
+    public Task ReleaseAsync(int couponId, CancellationToken ct = default)
+    {
+        _s.Coupons.Single(c => c.Id == couponId).UsedCount--;
+        return Task.CompletedTask;
+    }
+}
+
 public class FakeOrderRepository : IOrderRepository
 {
     private readonly FakeStore _s;
@@ -86,6 +123,10 @@ public class FakeOrderRepository : IOrderRepository
 
     public Task<List<Order>> GetByUserAsync(int userId, int page, int pageSize, CancellationToken ct = default) =>
         Task.FromResult(_s.Orders.Where(o => o.UserId == userId).Skip((page - 1) * pageSize).Take(pageSize).ToList());
+
+    // Gruplama SQL'de yapılıyor; gerçek veritabanına karşı uçtan uca denenir.
+    public Task<List<PartnerCommissionDto>> GetCommissionsAsync(DateTime deliveredBefore, CancellationToken ct = default) =>
+        throw new NotSupportedException();
 
     public Task AddAsync(Order order, CancellationToken ct = default)
     {
@@ -140,6 +181,7 @@ public class FakeUnitOfWork : IUnitOfWork
     public async Task ExecuteInTransactionAsync(Func<Task> work, CancellationToken ct = default)
     {
         var stocks = _s.Products.ToDictionary(p => p, p => p.Stock);
+        var uses = _s.Coupons.ToDictionary(c => c, c => c.UsedCount);
         try
         {
             await work();
@@ -147,6 +189,7 @@ public class FakeUnitOfWork : IUnitOfWork
         catch
         {
             foreach (var (product, stock) in stocks) product.Stock = stock; // rollback
+            foreach (var (coupon, used) in uses) coupon.UsedCount = used;
             throw;
         }
     }

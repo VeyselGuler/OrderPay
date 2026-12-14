@@ -32,7 +32,23 @@ public interface IOrderRepository
     Task<Order?> GetByIdWithDetailsAsync(int id, CancellationToken ct = default);
     Task<List<Order>> GetPagedAsync(OrderListQuery query, CancellationToken ct = default);
     Task<List<Order>> GetByUserAsync(int userId, int page, int pageSize, CancellationToken ct = default);
+    /// <summary>Satış ortağı başına komisyon. deliveredBefore'dan önce teslim edilenler kesinleşmiş sayılır.</summary>
+    Task<List<PartnerCommissionDto>> GetCommissionsAsync(DateTime deliveredBefore, CancellationToken ct = default);
     Task AddAsync(Order order, CancellationToken ct = default);
+}
+
+public interface ICouponRepository
+{
+    Task<Coupon?> GetByCodeAsync(string code, CancellationToken ct = default);
+    Task<Coupon?> GetByIdAsync(int id, CancellationToken ct = default);
+    Task<List<Coupon>> GetAllAsync(CancellationToken ct = default);
+    Task AddAsync(Coupon coupon, CancellationToken ct = default);
+
+    /// <summary>Bir kullanım hakkını tek UPDATE ile düşer; hak kalmadıysa false döner (stokla aynı yöntem).</summary>
+    Task<bool> TryUseAsync(int couponId, CancellationToken ct = default);
+
+    /// <summary>İptal edilen siparişin kullanım hakkını geri verir.</summary>
+    Task ReleaseAsync(int couponId, CancellationToken ct = default);
 }
 
 public interface IPaymentTransactionRepository

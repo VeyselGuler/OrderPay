@@ -29,6 +29,7 @@ public static class DependencyInjection
 
         services.AddScoped<IProductRepository, ProductRepository>();
         services.AddScoped<IOrderRepository, OrderRepository>();
+        services.AddScoped<ICouponRepository, CouponRepository>();
         services.AddScoped<IPaymentTransactionRepository, PaymentTransactionRepository>();
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddSingleton<IPasswordHasher, PasswordHasher>();
@@ -47,6 +48,7 @@ public static class DependencyInjection
 
         services.AddScoped<ProductService>();
         services.AddScoped<OrderService>();
+        services.AddScoped<CouponService>();
         services.AddScoped<PaymentService>();
         services.AddScoped<OrderProcessService>();
         services.AddScoped<AuthService>();

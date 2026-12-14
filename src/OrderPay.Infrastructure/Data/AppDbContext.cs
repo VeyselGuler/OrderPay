@@ -12,6 +12,7 @@ public class AppDbContext : DbContext
     public DbSet<OrderItem> OrderItems => Set<OrderItem>();
     public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
 
+    public DbSet<Coupon> Coupons => Set<Coupon>();
     public DbSet<OrderEvent> OrderEvents => Set<OrderEvent>();
     public DbSet<User> Users => Set<User>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
@@ -42,6 +43,12 @@ public class AppDbContext : DbContext
             e.HasIndex(o => new { o.UserId, o.CreatedAt });
             e.Ignore(o => o.CanBePaid);
             e.HasMany(o => o.Items).WithOne().HasForeignKey(i => i.OrderId).OnDelete(DeleteBehavior.Cascade);
+            e.Property(o => o.CouponCode).HasMaxLength(30);
+            e.Property(o => o.DiscountAmount).HasPrecision(18, 2);
+            e.Property(o => o.PartnerName).HasMaxLength(100);
+            e.Property(o => o.CommissionAmount).HasPrecision(18, 2);
+            e.HasOne<Coupon>().WithMany().HasForeignKey(o => o.CouponId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(o => o.PartnerName);
             e.Property(o => o.Carrier).HasMaxLength(50);
             e.Property(o => o.TrackingNumber).HasMaxLength(50);
             e.OwnsOne(o => o.ShippingAddress, a =>
@@ -54,6 +61,17 @@ public class AppDbContext : DbContext
             });
             e.HasMany(o => o.Events).WithOne().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Cascade);
             e.HasMany(o => o.Payments).WithOne().HasForeignKey(p => p.OrderId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<Coupon>(e =>
+        {
+            e.Property(c => c.Code).HasMaxLength(30).IsRequired();
+            e.HasIndex(c => c.Code).IsUnique();
+            e.Property(c => c.DiscountType).HasConversion<string>().HasMaxLength(20);
+            e.Property(c => c.Value).HasPrecision(18, 2);
+            e.Property(c => c.MinOrderTotal).HasPrecision(18, 2);
+            e.Property(c => c.CommissionRate).HasPrecision(5, 2);
+            e.Property(c => c.PartnerName).HasMaxLength(100);
         });
 
         b.Entity<OrderEvent>(e =>

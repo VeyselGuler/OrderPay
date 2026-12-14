@@ -15,7 +15,17 @@ public class Order
     public string AccessKey { get; set; } = string.Empty;
 
     public OrderStatus Status { get; set; } = OrderStatus.Pending;
+
+    /// <summary>Müşterinin ödediği tutar (indirim düşülmüş).</summary>
     public decimal TotalAmount { get; set; }
+
+    // Kupon ve komisyon sipariş anında hesaplanıp kopyalanır; kupon sonradan değişse de bu sipariş değişmez.
+    public int? CouponId { get; set; }
+    public string? CouponCode { get; set; }
+    public decimal DiscountAmount { get; set; }
+    public string? PartnerName { get; set; }
+    public decimal CommissionAmount { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? PaidAt { get; set; }
 
