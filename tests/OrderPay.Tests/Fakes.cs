@@ -1,8 +1,15 @@
+using OrderPay.Core.Dtos;
 using OrderPay.Core.Entities;
 using OrderPay.Core.Exceptions;
 using OrderPay.Core.Interfaces;
 
 namespace OrderPay.Tests;
+
+public static class TestData
+{
+    public static readonly ShippingAddressDto Address =
+        new("Ayşe Yılmaz", "+90 532 123 45 67", "İstanbul", "Kadıköy", "Moda Cad. No: 1 D: 2");
+}
 
 /// <summary>Veritabanı olmadan servisleri test etmek için basit bellek içi sahte nesneler.</summary>
 public class FakeStore
@@ -40,6 +47,12 @@ public class FakeProductRepository : IProductRepository
         return Task.FromResult(true);
     }
 
+    public Task IncreaseStockAsync(int productId, int quantity, CancellationToken ct = default)
+    {
+        if (_s.Products.FirstOrDefault(p => p.Id == productId) is { } product) product.Stock += quantity;
+        return Task.CompletedTask;
+    }
+
     public void ExpectVersion(Product product, byte[] version)
     {
         if (!product.RowVersion.SequenceEqual(version))
@@ -68,8 +81,8 @@ public class FakeOrderRepository : IOrderRepository
     public Task<Order?> GetByIdWithDetailsAsync(int id, CancellationToken ct = default) =>
         Task.FromResult(_s.Orders.FirstOrDefault(o => o.Id == id));
 
-    public Task<List<Order>> GetPagedAsync(int page, int pageSize, CancellationToken ct = default) =>
-        Task.FromResult(_s.Orders.Skip((page - 1) * pageSize).Take(pageSize).ToList());
+    public Task<List<Order>> GetPagedAsync(OrderListQuery query, CancellationToken ct = default) =>
+        Task.FromResult(_s.Orders.Skip((query.Page - 1) * query.PageSize).Take(query.PageSize).ToList());
 
     public Task<List<Order>> GetByUserAsync(int userId, int page, int pageSize, CancellationToken ct = default) =>
         Task.FromResult(_s.Orders.Where(o => o.UserId == userId).Skip((page - 1) * pageSize).Take(pageSize).ToList());
@@ -153,6 +166,8 @@ public class StubPaymentProvider : IPaymentProvider
     /// <summary>true ise sağlayıcıya ulaşılamıyormuş gibi istisna fırlatır.</summary>
     public bool ThrowOnCharge { get; set; }
 
+    public bool ThrowOnRefund { get; set; }
+
     public string Name => "Stub";
 
     public async Task<ChargeResult> ChargeAsync(ChargeRequest request, CancellationToken ct = default)
@@ -174,6 +189,8 @@ public class StubPaymentProvider : IPaymentProvider
 
     public Task<bool> RefundAsync(string providerPaymentId, decimal amount, CancellationToken ct = default)
     {
+        if (ThrowOnRefund)
+            throw new HttpRequestException("Sağlayıcı cevap vermedi (test).");
         Refunded.Add(providerPaymentId);
         return Task.FromResult(true);
     }

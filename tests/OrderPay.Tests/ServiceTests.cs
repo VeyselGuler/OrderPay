@@ -37,7 +37,7 @@ public class ServiceTests
 
     private Task<OrderDto> CreateOrder(params (int productId, int qty)[] items) =>
         _orders.CreateAsync(new CreateOrderRequest("Test@Example.com",
-            items.Select(i => new OrderItemRequest(i.productId, i.qty)).ToList()));
+            items.Select(i => new OrderItemRequest(i.productId, i.qty)).ToList(), TestData.Address));
 
     [Fact]
     public async Task CreateOrder_calculates_total_from_database_prices_and_merges_duplicate_lines()
@@ -414,14 +414,14 @@ public class ServiceTests
     public async Task Order_needs_a_plain_email_address(string email)
     {
         await Assert.ThrowsAsync<BusinessRuleException>(() =>
-            _orders.CreateAsync(new CreateOrderRequest(email, new() { new(1, 1) })));
+            _orders.CreateAsync(new CreateOrderRequest(email, new() { new(1, 1) }, TestData.Address)));
     }
 
     [Fact]
     public async Task Too_long_email_is_rejected()
     {
         await Assert.ThrowsAsync<BusinessRuleException>(() =>
-            _orders.CreateAsync(new CreateOrderRequest(new string('a', 300) + "@test.com", new() { new(1, 1) })));
+            _orders.CreateAsync(new CreateOrderRequest(new string('a', 300) + "@test.com", new() { new(1, 1) }, TestData.Address)));
     }
 
     [Fact]
@@ -434,7 +434,7 @@ public class ServiceTests
     public async Task Null_order_line_is_rejected()
     {
         await Assert.ThrowsAsync<BusinessRuleException>(() =>
-            _orders.CreateAsync(new CreateOrderRequest("a@test.com", new() { null! })));
+            _orders.CreateAsync(new CreateOrderRequest("a@test.com", new() { null! }, TestData.Address)));
     }
 
     [Theory]

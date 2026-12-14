@@ -1,3 +1,4 @@
+using OrderPay.Core.Dtos;
 using OrderPay.Core.Entities;
 
 namespace OrderPay.Core.Interfaces;
@@ -17,6 +18,9 @@ public interface IProductRepository
     /// </summary>
     Task<bool> TryDecreaseStockAsync(int productId, int quantity, CancellationToken ct = default);
 
+    /// <summary>İptal ve iadede stoğu geri ekler. Ürün silinmişse bir şey yapmaz.</summary>
+    Task IncreaseStockAsync(int productId, int quantity, CancellationToken ct = default);
+
     /// <summary>
     /// Kaydederken ürünün hâlâ bu sürümde olması beklenir; değilse ConcurrencyException oluşur.
     /// </summary>
@@ -26,7 +30,7 @@ public interface IProductRepository
 public interface IOrderRepository
 {
     Task<Order?> GetByIdWithDetailsAsync(int id, CancellationToken ct = default);
-    Task<List<Order>> GetPagedAsync(int page, int pageSize, CancellationToken ct = default);
+    Task<List<Order>> GetPagedAsync(OrderListQuery query, CancellationToken ct = default);
     Task<List<Order>> GetByUserAsync(int userId, int page, int pageSize, CancellationToken ct = default);
     Task AddAsync(Order order, CancellationToken ct = default);
 }

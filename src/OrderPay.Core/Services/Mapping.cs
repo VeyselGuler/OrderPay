@@ -1,5 +1,6 @@
 using OrderPay.Core.Dtos;
 using OrderPay.Core.Entities;
+using OrderPay.Core.Enums;
 
 namespace OrderPay.Core.Services;
 
@@ -13,5 +14,11 @@ internal static class Mapping
 
     public static OrderDto ToDto(this Order o) => new(
         o.Id, o.OrderNumber, o.CustomerEmail, o.Status, o.TotalAmount, o.CreatedAt, o.PaidAt,
-        o.Items.Select(i => new OrderItemDto(i.ProductId, i.ProductName, i.UnitPrice, i.Quantity, i.LineTotal)).ToList());
+        o.Items.Select(i => new OrderItemDto(i.ProductId, i.ProductName, i.UnitPrice, i.Quantity, i.LineTotal)).ToList(),
+        o.ShippingAddress is { } a ? new ShippingAddressDto(a.FullName, a.Phone, a.City, a.District, a.AddressLine) : null,
+        o.Carrier, o.TrackingNumber, o.DeliveredAt,
+        o.Payments.Any(p => p.Status == PaymentStatus.RefundPending),
+        OrderRules.CanCancel(o, isAdmin: false),
+        OrderRules.CanReturn(o, DateTime.UtcNow),
+        o.Events.OrderBy(e => e.Id).Select(e => new OrderEventDto(e.Status, e.Note, e.CreatedAt)).ToList());
 }

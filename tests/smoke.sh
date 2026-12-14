@@ -21,7 +21,8 @@ token=$(curl -sf "$api/api/auth/register" -H 'Content-Type: application/json' \
   -d "{\"fullName\":\"Smoke Test\",\"email\":\"smoke$id@test.local\",\"password\":\"smoke-$id\"}" | jq -r .accessToken)
 product=$(curl -sf "$api/api/products" | jq '[.[] | select(.stock > 0)][0].id')
 order=$(curl -sf "$api/api/orders" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-  -d "{\"customerEmail\":\"smoke$id@test.local\",\"items\":[{\"productId\":$product,\"quantity\":1}]}" | jq .id)
+  -d "{\"customerEmail\":\"smoke$id@test.local\",\"items\":[{\"productId\":$product,\"quantity\":1}],
+       \"shippingAddress\":{\"fullName\":\"Smoke Test\",\"phone\":\"05321234567\",\"city\":\"İstanbul\",\"district\":\"Kadıköy\",\"addressLine\":\"Moda Cad. No: 1\"}}" | jq .id)
 
 check "siparişi sahibi görür" 200 "$(status "$api/api/orders/$order" -H "Authorization: Bearer $token")"
 check "siparişi yabancı göremez" 404 "$(status "$api/api/orders/$order")"
@@ -36,3 +37,10 @@ second=$(pay)
 check "ödeme alındı" Paid "$(jq -r .orderStatus <<<"$first")"
 check "aynı istek ikinci kez para çekmez" true "$(jq .isReplay <<<"$second")"
 check "ikisi de aynı ödeme" "$(jq -r .providerPaymentId <<<"$first")" "$(jq -r .providerPaymentId <<<"$second")"
+
+stock() { curl -sf "$api/api/products/$product" | jq .stock; }
+before=$(stock)
+cancelled=$(curl -s "$api/api/orders/$order/cancel" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{}')
+check "ödenmiş sipariş iptal edilir" Cancelled "$(jq -r .status <<<"$cancelled")"
+check "para iadesi tamamlandı" false "$(jq .isRefundPending <<<"$cancelled")"
+check "stok geri eklendi" "$((before + 1))" "$(stock)"

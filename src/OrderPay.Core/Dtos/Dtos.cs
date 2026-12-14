@@ -28,7 +28,9 @@ public record UpdateProductRequest(
 
 public record OrderItemRequest(int ProductId, int Quantity);
 
-public record CreateOrderRequest(string CustomerEmail, List<OrderItemRequest> Items);
+public record ShippingAddressDto(string FullName, string Phone, string City, string District, string AddressLine);
+
+public record CreateOrderRequest(string CustomerEmail, List<OrderItemRequest> Items, ShippingAddressDto ShippingAddress);
 
 public record OrderItemDto(int ProductId, string ProductName, decimal UnitPrice, int Quantity, decimal LineTotal);
 
@@ -41,7 +43,26 @@ public record OrderDto(
     DateTime CreatedAt,
     DateTime? PaidAt,
     List<OrderItemDto> Items,
+    ShippingAddressDto? ShippingAddress,
+    string? Carrier,
+    string? TrackingNumber,
+    DateTime? DeliveredAt,
+    bool IsRefundPending,
+    bool CanCancel, // Müşteri şu an iptal edebilir mi?
+    bool CanReturn, // Müşteri şu an iade isteyebilir mi?
+    List<OrderEventDto> History, // Listelerde boş, tek sipariş okunurken dolu
     string? AccessKey = null); // Sadece sipariş oluşturulurken bir kez döner
+
+public record OrderEventDto(OrderStatus Status, string? Note, DateTime CreatedAt);
+
+public record OrderListQuery(int Page = 1, int PageSize = 20, OrderStatus? Status = null, bool RefundPending = false);
+
+public record ReasonRequest(string? Reason);
+
+public record ShipOrderRequest(string Carrier, string TrackingNumber);
+
+/// <summary>Restock: ürün tekrar satılabilir durumdaysa stoğa eklenir.</summary>
+public record ReturnDecisionRequest(bool Approve, bool Restock, string? Note);
 
 /// <summary>Siparişe kim erişmek istiyor: üye, admin ya da elinde erişim anahtarı olan misafir.</summary>
 public record OrderAccess(int? UserId, bool IsAdmin, string? AccessKey);

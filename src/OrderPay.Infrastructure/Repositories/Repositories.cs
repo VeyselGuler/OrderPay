@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using OrderPay.Core.Dtos;
 using OrderPay.Core.Entities;
+using OrderPay.Core.Enums;
 using OrderPay.Core.Interfaces;
 using OrderPay.Infrastructure.Data;
 
@@ -36,6 +38,10 @@ public class ProductRepository : IProductRepository
             .Where(p => p.Id == productId && p.Stock >= quantity)
             .ExecuteUpdateAsync(s => s.SetProperty(p => p.Stock, p => p.Stock - quantity), ct) == 1;
 
+    public Task IncreaseStockAsync(int productId, int quantity, CancellationToken ct = default) =>
+        _db.Products.Where(p => p.Id == productId)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.Stock, p => p.Stock + quantity), ct);
+
     // EF, UPDATE'in WHERE koşuluna OriginalValue'yu yazar: "... WHERE Id = @id AND RowVersion = @version".
     public void ExpectVersion(Product product, byte[] version) =>
         _db.Entry(product).Property(p => p.RowVersion).OriginalValue = version;
@@ -47,21 +53,26 @@ public class OrderRepository : IOrderRepository
     public OrderRepository(AppDbContext db) => _db = db;
 
     public Task<Order?> GetByIdWithDetailsAsync(int id, CancellationToken ct = default) =>
-        _db.Orders.Include(o => o.Items).Include(o => o.Payments).FirstOrDefaultAsync(o => o.Id == id, ct);
+        _db.Orders.Include(o => o.Items).Include(o => o.Payments).Include(o => o.Events).AsSplitQuery()
+            .FirstOrDefaultAsync(o => o.Id == id, ct);
 
-    public Task<List<Order>> GetPagedAsync(int page, int pageSize, CancellationToken ct = default) =>
-        _db.Orders.AsNoTracking()
-            .Include(o => o.Items)
-            .OrderByDescending(o => o.CreatedAt)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .ToListAsync(ct);
+    public Task<List<Order>> GetPagedAsync(OrderListQuery query, CancellationToken ct = default)
+    {
+        var orders = _db.Orders.AsNoTracking().Include(o => o.Items).Include(o => o.Payments).AsSplitQuery();
+        if (query.Status is { } status)
+            orders = orders.Where(o => o.Status == status);
+        if (query.RefundPending)
+            orders = orders.Where(o => o.Payments.Any(p => p.Status == PaymentStatus.RefundPending));
+
+        return orders.OrderByDescending(o => o.Id)
+            .Skip((query.Page - 1) * query.PageSize).Take(query.PageSize).ToListAsync(ct);
+    }
 
     public Task<List<Order>> GetByUserAsync(int userId, int page, int pageSize, CancellationToken ct = default) =>
         _db.Orders.AsNoTracking()
-            .Include(o => o.Items)
+            .Include(o => o.Items).Include(o => o.Payments).AsSplitQuery()
             .Where(o => o.UserId == userId)
-            .OrderByDescending(o => o.CreatedAt)
+            .OrderByDescending(o => o.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(ct);

@@ -19,8 +19,18 @@ public class Order
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? PaidAt { get; set; }
 
+    /// <summary>Sipariş anındaki adres. Bu özellikten önceki siparişlerde null.</summary>
+    public ShippingAddress? ShippingAddress { get; set; }
+    public string? Carrier { get; set; }
+    public string? TrackingNumber { get; set; }
+
+    /// <summary>14 günlük iade süresi bu tarihten başlar.</summary>
+    public DateTime? DeliveredAt { get; set; }
+
     public List<OrderItem> Items { get; set; } = new();
     public List<PaymentTransaction> Payments { get; set; } = new();
+
+    public List<OrderEvent> Events { get; set; } = new();
 
     public byte[] RowVersion { get; set; } = Array.Empty<byte>();
 

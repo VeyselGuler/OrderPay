@@ -13,8 +13,13 @@ Swagger: http://localhost:8080/swagger (Docker ile). Rider'dan çalıştırırsa
 | 4 | `POST /api/orders` | Sipariş oluşturur. Fiyatı istemciden almaz, DB'den hesaplar. Stok kontrolü yapar ama stok düşmez (stok ödemede düşer). Durum: `Pending`. Token varsa sipariş üyeye bağlanır. Cevaptaki `accessKey` misafirin anahtarıdır, bir kez döner. | Herkes |
 | 5 | `GET /api/orders/{id}` | Tek siparişi kalemleriyle getirir. Yetkisi olmayana 404. | Sahibi, admin veya `X-Order-Key` |
 | 5b | `GET /api/orders/mine` | Üyenin kendi siparişleri (sayfalı). | Giriş yapan |
-| 6 | `GET /api/orders?page=1&pageSize=20` | Siparişleri sayfalı listeler (pageSize en fazla 100). | **Admin** |
+| 6 | `GET /api/orders?page=1&pageSize=20` | Siparişleri sayfalı listeler (pageSize en fazla 100). Filtreler: `status=Paid`, `refundPending=true`. | **Admin** |
 | 7 | `POST /api/orders/{id}/payments` | Siparişi öder. `Idempotency-Key` başlığı zorunlu. Başarılıysa stok düşer, sipariş `Paid` olur. | Sahibi, admin veya `X-Order-Key` |
+| 7b | `POST /api/orders/{id}/cancel` | İptal eder. Ödendiyse stok geri eklenir ve para iade edilir. Hazırlanmaya başlayan siparişi sadece admin iptal edebilir. | Sahibi, admin veya `X-Order-Key` |
+| 7c | `POST /api/orders/{id}/return` | Teslimden sonraki 14 gün içinde iade ister. `reason` zorunlu. | Sahibi, admin veya `X-Order-Key` |
+| 7d | `POST /api/admin/orders/{id}/prepare`, `/ship`, `/deliver` | Hazırla, kargoya ver (`carrier`, `trackingNumber`), teslim et. Sırası gelmeyen adım 400. | **Admin** |
+| 7e | `POST /api/admin/orders/{id}/return-decision` | `{ "approve": true, "restock": true, "note": null }`. Onayda para iade edilir, redde `note` zorunlu. | **Admin** |
+| 7f | `POST /api/admin/orders/{id}/retry-refund` | Sağlayıcı cevap vermediği için bekleyen para iadesini tekrar dener. | **Admin** |
 | 8 | `POST /api/auth/register` | Müşteri hesabı açar ve giriş yapar. | Herkes |
 | 9 | `POST /api/auth/login` | Üye ve admin girişi. 15 dakikalık JWT ve 14 günlük refresh token döner. | Herkes |
 | 10 | `POST /api/auth/refresh` | Refresh token'ı yenisiyle değiştirir. Her token bir kez kullanılır. | Refresh token |
@@ -54,7 +59,7 @@ Sipariş durumları: `Pending` (ödeme bekliyor) → `Paid` (ödendi) veya `Paym
 
 ### 1. Mutlu yol
 1. `GET /api/products` → 4 ürün gelir.
-2. `POST /api/orders` → `{ "customerEmail": "veysel@test.com", "items": [{ "productId": 1, "quantity": 2 }, { "productId": 2, "quantity": 1 }] }`
+2. `POST /api/orders` → `{ "customerEmail": "veysel@test.com", "items": [{ "productId": 1, "quantity": 2 }, { "productId": 2, "quantity": 1 }], "shippingAddress": { "fullName": "Ayşe Yılmaz", "phone": "0532 123 45 67", "city": "İstanbul", "district": "Kadıköy", "addressLine": "Moda Cad. No: 1" } }`
    → 201, `totalAmount: 4449.30`, `status: "Pending"`. Dönen `id` ve `accessKey` değerlerini not al.
 3. `POST /api/orders/{id}/payments`, Idempotency-Key: `odeme-1`, X-Order-Key: not aldığın `accessKey`, başarılı kart → 200, `orderStatus: "Paid"`.
 4. `GET /api/products` → Klavye stoğu 25'ten 23'e, Mouse 40'tan 39'a düştü.
@@ -138,7 +143,23 @@ Mülakat soruları:
 - **Kayıtlı olmayan e-postada neden yine hash hesaplıyorsun?** "Yoksa cevap daha hızlı döner ve süreden hangi e-postaların kayıtlı olduğu anlaşılır."
 - **Zayıf yanı ne?** "Biri başkasının e-postasıyla 5 kez yanlış girerek hesabı 15 dakika kilitleyebilir. Süreyi bu yüzden kısa tuttum; sonraki adım CAPTCHA ya da iki aşamalı giriş olur."
 
-### 8. Cache'i gözünle gör (isteğe bağlı)
+### 8. Sipariş süreci, iptal ve iade
+
+```
+Pending / PaymentFailed ──ödeme──> Paid ──> Preparing ──> Shipped ──> Delivered ──> ReturnRequested ──> Returned
+        │                           │           │                        ▲                │
+        └───────── iptal ───────────┴───────────┘                        └── iade reddi ──┘
+```
+
+1. Siparişi öde, sonra admin token'ıyla `prepare`, `ship`, `deliver` çağır. `prepare` demeden `ship` dersen 400 alırsın.
+2. `GET /api/orders/{id}` cevabındaki `history` her adımın zamanını gösterir. `canCancel` ve `canReturn`, müşterinin o an ne yapabileceğini söyler; kural API'de tek yerdedir.
+3. Ödenmiş siparişi iptal et: stok geri gelir, ödeme `Refunded` olur. İkinci iptal 400 alır.
+
+**Neden önce kaydedip sonra iade ediyoruz?** Önce parayı iade etseydik, aynı anda gelen iki iptal parayı iki kez iade edebilirdi. Önce kaydedince `RowVersion` yüzünden sadece biri geçer, diğeri 409 alır ve sağlayıcıya hiç gitmez. Admin aynı anda siparişi hazırlamaya başlarsa da sadece ilk işlem geçerli olur.
+
+**Sağlayıcı cevap vermezse?** Sipariş iptal kalır, ödeme `RefundPending` olur ve admin listesinde görünür. Bilinen sınır: sağlayıcı iadeyi yapıp cevabı yolda kaybolduysa tekrar denemek "zaten iade edilmiş" hatası döner ve kayıt bekliyor görünür; bu durumda sağlayıcı panelinden bakmak gerekir. Webhook adımıyla otomatikleşecek.
+
+### 9. Cache'i gözünle gör (isteğe bağlı)
 ```bash
 docker exec -it orderpay-redis-1 redis-cli keys '*'
 ```

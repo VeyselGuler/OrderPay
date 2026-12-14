@@ -8,6 +8,7 @@ namespace OrderPay.Infrastructure.Data;
 public class UnitOfWork : IUnitOfWork
 {
     private readonly AppDbContext _db;
+    private bool _inTransaction;
 
     public UnitOfWork(AppDbContext db) => _db = db;
 
@@ -15,7 +16,9 @@ public class UnitOfWork : IUnitOfWork
     {
         try
         {
-            await _db.SaveChangesAsync(ct);
+            // Transaction içindeyken değişiklikler "kaydedildi" sayılmaz; commit başarısız olup iş baştan
+            // denenirse (EnableRetryOnFailure) EF aynı değişiklikleri tekrar yazabilsin.
+            await _db.SaveChangesAsync(acceptAllChangesOnSuccess: !_inTransaction, ct);
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -61,8 +64,17 @@ public class UnitOfWork : IUnitOfWork
         await strategy.ExecuteAsync(async () =>
         {
             await using var tx = await _db.Database.BeginTransactionAsync(ct);
-            await work();
-            await tx.CommitAsync(ct);
+            _inTransaction = true;
+            try
+            {
+                await work();
+                await tx.CommitAsync(ct);
+            }
+            finally
+            {
+                _inTransaction = false;
+            }
         });
+        _db.ChangeTracker.AcceptAllChanges();
     }
 }

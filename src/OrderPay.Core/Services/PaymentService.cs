@@ -146,17 +146,18 @@ public class PaymentService
             // 6) Para çekildi ama sipariş tamamlanamadı → iade et.
             //    Transaction geri alındı ama bellekteki sipariş değişiklikleri duruyor; onları atıp
             //    sadece ödeme kaydını "Refunded" olarak kapatıyoruz.
-            await _provider.RefundAsync(charge.ProviderPaymentId!, order.TotalAmount, CancellationToken.None);
+            var refunded = await _provider.TryRefundAsync(charge.ProviderPaymentId!, order.TotalAmount);
 
             _uow.DiscardChanges();
-            transaction.Status = PaymentStatus.Refunded;
+            transaction.Status = refunded ? PaymentStatus.Refunded : PaymentStatus.RefundPending;
             transaction.ProviderPaymentId = charge.ProviderPaymentId;
-            transaction.ErrorMessage = $"İade edildi: {ex.Message}";
+            transaction.ErrorMessage = $"{(refunded ? "İade edildi" : "İade bekliyor")}: {ex.Message}";
             await _uow.SaveChangesAsync(CancellationToken.None);
 
+            var prefix = refunded ? "Ödeme iade edildi" : "Ödemen iade edilecek";
             throw new BusinessRuleException(ex is ConcurrencyException
-                ? "Ödeme iade edildi: sipariş bu sırada başka bir işlemle güncellendi."
-                : $"Ödeme iade edildi: {ex.Message}");
+                ? $"{prefix}: sipariş bu sırada başka bir işlemle güncellendi."
+                : $"{prefix}: {ex.Message}");
         }
 
         // 7) Stok değişti → ürün listesi cache'i artık bayat. Commit'ten SONRA temizlenir,

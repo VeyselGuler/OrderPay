@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Text;
 using OrderPay.Core.Dtos;
 using OrderPay.Core.Entities;
 using OrderPay.Core.Exceptions;
@@ -24,6 +23,7 @@ public class OrderService
         CreateOrderRequest request, int? userId = null, CancellationToken ct = default)
     {
         var email = EmailRules.NormalizeAndValidate(request.CustomerEmail);
+        var address = ToAddress(request.ShippingAddress);
         if (request.Items is null || request.Items.Count == 0)
             throw new BusinessRuleException("Sipariş en az bir ürün içermeli.");
         if (request.Items.Any(i => i is null || i.Quantity <= 0))
@@ -42,7 +42,8 @@ public class OrderService
             OrderNumber = GenerateOrderNumber(),
             UserId = userId,
             AccessKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)),
-            CustomerEmail = email
+            CustomerEmail = email,
+            ShippingAddress = address
         };
 
         foreach (var line in lines)
@@ -70,16 +71,12 @@ public class OrderService
         return order.ToDto() with { AccessKey = order.AccessKey };
     }
 
-    /// <summary>
-    /// Siparişi sadece sahibi, admin veya erişim anahtarını bilen misafir görebilir. Yetkisi olmayana da 404 dönülür;
-    /// 403 dönseydik id'leri deneyen biri hangi siparişlerin var olduğunu öğrenirdi.
-    /// </summary>
+    /// <summary>Siparişi sadece sahibi, admin veya erişim anahtarını bilen misafir görebilir.</summary>
     public async Task<OrderDto> GetByIdAsync(int id, OrderAccess access, CancellationToken ct = default)
     {
         var order = await _orders.GetByIdWithDetailsAsync(id, ct);
-        if (order is null || !CanAccess(order, access))
-            throw new NotFoundException($"Sipariş bulunamadı: {id}");
-        return order.ToDto();
+        OrderRules.EnsureAccess(order, id, access);
+        return order!.ToDto();
     }
 
     public async Task<List<OrderDto>> GetMineAsync(int userId, int page, int pageSize, CancellationToken ct = default)
@@ -89,18 +86,41 @@ public class OrderService
         return orders.Select(o => o.ToDto()).ToList();
     }
 
-    private static bool CanAccess(Order order, OrderAccess access) =>
-        access.IsAdmin
-        || (order.UserId is not null && order.UserId == access.UserId)
-        || (order.AccessKey.Length > 0 && access.AccessKey is not null
-            && CryptographicOperations.FixedTimeEquals(
-                Encoding.UTF8.GetBytes(order.AccessKey), Encoding.UTF8.GetBytes(access.AccessKey)));
-
-    public async Task<List<OrderDto>> GetPagedAsync(int page, int pageSize, CancellationToken ct = default)
+    public async Task<List<OrderDto>> GetPagedAsync(OrderListQuery query, CancellationToken ct = default)
     {
-        (page, pageSize) = Paging.Clamp(page, pageSize);
-        var orders = await _orders.GetPagedAsync(page, pageSize, ct);
+        var (page, pageSize) = Paging.Clamp(query.Page, query.PageSize);
+        var orders = await _orders.GetPagedAsync(query with { Page = page, PageSize = pageSize }, ct);
         return orders.Select(o => o.ToDto()).ToList();
+    }
+
+    private static ShippingAddress ToAddress(ShippingAddressDto? dto)
+    {
+        if (dto is null)
+            throw new BusinessRuleException("Teslimat adresi zorunlu.");
+
+        // +90 5xx, 05xx ve 5xx yazımları aynı numara: hepsi 05xxxxxxxxx olarak saklanır.
+        var phone = new string((dto.Phone ?? string.Empty).Where(char.IsAsciiDigit).ToArray());
+        if (phone.Length == 12 && phone.StartsWith("90")) phone = phone[2..];
+        if (phone.Length == 11 && phone[0] == '0') phone = phone[1..];
+        if (phone.Length != 10 || phone[0] == '0')
+            throw new BusinessRuleException("Telefon numarası geçersiz. Örnek: 0532 123 45 67");
+
+        return new ShippingAddress
+        {
+            FullName = Required(dto.FullName, "Teslim alacak kişi", 100),
+            Phone = "0" + phone,
+            City = Required(dto.City, "İl", 50),
+            District = Required(dto.District, "İlçe", 50),
+            AddressLine = Required(dto.AddressLine, "Açık adres", 300)
+        };
+    }
+
+    private static string Required(string? value, string field, int maxLength)
+    {
+        value = value?.Trim() ?? string.Empty;
+        if (value.Length == 0 || value.Length > maxLength)
+            throw new BusinessRuleException($"{field} zorunlu, en fazla {maxLength} karakter olabilir.");
+        return value;
     }
 
     private static string GenerateOrderNumber() =>

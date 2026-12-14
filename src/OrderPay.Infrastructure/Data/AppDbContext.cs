@@ -12,6 +12,7 @@ public class AppDbContext : DbContext
     public DbSet<OrderItem> OrderItems => Set<OrderItem>();
     public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
 
+    public DbSet<OrderEvent> OrderEvents => Set<OrderEvent>();
     public DbSet<User> Users => Set<User>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 
@@ -41,7 +42,24 @@ public class AppDbContext : DbContext
             e.HasIndex(o => new { o.UserId, o.CreatedAt });
             e.Ignore(o => o.CanBePaid);
             e.HasMany(o => o.Items).WithOne().HasForeignKey(i => i.OrderId).OnDelete(DeleteBehavior.Cascade);
+            e.Property(o => o.Carrier).HasMaxLength(50);
+            e.Property(o => o.TrackingNumber).HasMaxLength(50);
+            e.OwnsOne(o => o.ShippingAddress, a =>
+            {
+                a.Property(x => x.FullName).HasMaxLength(100).IsRequired();
+                a.Property(x => x.Phone).HasMaxLength(20).IsRequired();
+                a.Property(x => x.City).HasMaxLength(50).IsRequired();
+                a.Property(x => x.District).HasMaxLength(50).IsRequired();
+                a.Property(x => x.AddressLine).HasMaxLength(300).IsRequired();
+            });
+            e.HasMany(o => o.Events).WithOne().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Cascade);
             e.HasMany(o => o.Payments).WithOne().HasForeignKey(p => p.OrderId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<OrderEvent>(e =>
+        {
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Note).HasMaxLength(400);
         });
 
         b.Entity<User>(e =>

@@ -15,9 +15,11 @@ public class OrdersController : ControllerBase
 {
     private readonly OrderService _orders;
     private readonly PaymentService _payments;
+    private readonly OrderProcessService _process;
 
-    public OrdersController(OrderService orders, PaymentService payments)
+    public OrdersController(OrderService orders, PaymentService payments, OrderProcessService process)
     {
+        _process = process;
         _orders = orders;
         _payments = payments;
     }
@@ -46,11 +48,23 @@ public class OrdersController : ControllerBase
     public Task<List<OrderDto>> GetMine([FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default) =>
         _orders.GetMineAsync(UserId!.Value, page, pageSize, ct);
 
-    /// <summary>Siparişleri sayfalı listeler (sadece Admin).</summary>
+    /// <summary>Müşteri iptali: ödenmemiş ya da henüz hazırlanmaya başlamamış sipariş. Ödendiyse para iade edilir.</summary>
+    [HttpPost("{id:int}/cancel")]
+    public Task<OrderDto> Cancel(
+        int id, ReasonRequest request, [FromHeader(Name = "X-Order-Key")] string? orderKey, CancellationToken ct) =>
+        _process.CancelAsync(id, Access(orderKey), request.Reason, ct);
+
+    /// <summary>Teslimden sonraki 14 gün içinde iade isteği açar. Para, mağaza onaylayınca iade edilir.</summary>
+    [HttpPost("{id:int}/return")]
+    public Task<OrderDto> RequestReturn(
+        int id, ReasonRequest request, [FromHeader(Name = "X-Order-Key")] string? orderKey, CancellationToken ct) =>
+        _process.RequestReturnAsync(id, Access(orderKey), request.Reason, ct);
+
+    /// <summary>Siparişleri sayfalı listeler (sadece Admin). İsteğe bağlı: status, refundPending.</summary>
     [HttpGet]
-    [Authorize(Roles = "Admin")]
-    public Task<List<OrderDto>> GetPaged([FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default) =>
-        _orders.GetPagedAsync(page, pageSize, ct);
+    [Authorize(Roles = Roles.Admin)]
+    public Task<List<OrderDto>> GetPaged([FromQuery] OrderListQuery query, CancellationToken ct) =>
+        _orders.GetPagedAsync(query, ct);
 
     /// <summary>
     /// Siparişi öder. "Idempotency-Key" başlığı zorunludur; aynı anahtarla tekrar gelen istek

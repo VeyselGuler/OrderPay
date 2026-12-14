@@ -79,7 +79,7 @@ public class AuthTests
     [Fact]
     public async Task Order_is_visible_only_to_owner_admin_or_holder_of_the_key()
     {
-        var order = await _orders.CreateAsync(new CreateOrderRequest("a@b.com", new() { new(1, 1) }), userId: 7);
+        var order = await _orders.CreateAsync(new CreateOrderRequest("a@b.com", new() { new(1, 1) }, TestData.Address), userId: 7);
 
         Assert.Equal(order.Id, (await _orders.GetByIdAsync(order.Id, new OrderAccess(7, false, null))).Id);
         Assert.Equal(order.Id, (await _orders.GetByIdAsync(order.Id, new OrderAccess(1, true, null))).Id);

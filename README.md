@@ -29,7 +29,9 @@ Bu API'yi kullanan mağaza arayüzü: [OrderPay.Web](https://github.com/VeyselGu
 - **Sipariş gizliliği:** Siparişi sadece sahibi, admin ya da erişim anahtarını (`X-Order-Key`) taşıyan misafir görebilir ve ödeyebilir. Diğer herkese 404 döner.
 - **Deneme saldırılarına karşı:** 5 hatalı girişte hesap 15 dakika kilitlenir; giriş, kayıt ve ödemede IP başına istek sınırı vardır (429).
 - **Merkezi hata yönetimi:** Tüm hatalar RFC 7807 `ProblemDetails` formatında döner (404 / 400 / 409 / 500).
-- **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (54 test).
+- **Sipariş süreci:** Teslimat adresi siparişe kopyalanır. Durumlar (hazırlanıyor, kargoda, teslim edildi, iade) tek bir geçiş tablosundan geçer, adım atlanamaz ve her adım sipariş geçmişine yazılır.
+- **İptal ve iade:** Önce karar, stok ve "iade borcu" tek transaction'da kaydedilir, sonra ödeme sağlayıcısı çağrılır. Böylece aynı anda gelen iki iptal parayı iki kez iade edemez; sağlayıcı cevap vermezse borç `RefundPending` olarak görünür kalır ve tekrar denenebilir.
+- **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (69 test).
 - **CI (GitHub Actions):** Her push'ta testler, eksik migration kontrolü ve gerçek SQL Server + Redis ile kayıttan ödemeye uçtan uca deneme (`tests/smoke.sh`).
 - **Docker Compose:** API + SQL Server + Redis tek komutla ayağa kalkar.
 
@@ -89,8 +91,10 @@ Tüm endpoint'ler, test verileri ve adım adım senaryolar: [docs/API-REHBERI.md
 | Adım | İstek |
 |---|---|
 | Ürünler | `GET /api/products` |
-| Sipariş | `POST /api/orders` → `{ "customerEmail": "a@b.com", "items": [{ "productId": 1, "quantity": 2 }] }` |
+| Sipariş | `POST /api/orders` → `{ "customerEmail": "a@b.com", "items": [{ "productId": 1, "quantity": 2 }], "shippingAddress": { "fullName": "Ayşe Yılmaz", "phone": "0532 123 45 67", "city": "İstanbul", "district": "Kadıköy", "addressLine": "Moda Cad. No: 1" } }` |
 | Ödeme | `POST /api/orders/1/payments` + `Idempotency-Key` ve siparişte dönen `accessKey` ile `X-Order-Key` başlığı |
+| İptal / iade isteği | `POST /api/orders/1/cancel` veya `/return` → `{ "reason": "Vazgeçtim" }` + `X-Order-Key` |
+| Mağaza adımları (Admin) | `POST /api/admin/orders/1/prepare`, `/ship`, `/deliver`, `/return-decision`, `/retry-refund` |
 | Üye ol | `POST /api/auth/register` → `{ "fullName": "Ada", "email": "ada@test.com", "password": "en-az-8-karakter" }` |
 | Admin girişi | `POST /api/auth/login` → `admin@orderpay.local` / `Admin123!` |
 

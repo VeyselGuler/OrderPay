@@ -14,7 +14,8 @@ Content-Type: application/json
   "items": [
     { "productId": 1, "quantity": 2 },
     { "productId": 2, "quantity": 1 }
-  ]
+  ],
+  "shippingAddress": { "fullName": "Ayşe Yılmaz", "phone": "0532 123 45 67", "city": "İstanbul", "district": "Kadıköy", "addressLine": "Moda Cad. No: 1" }
 }
 
 ### Önce yetersiz bakiye senaryosu (Fake sağlayıcı) → sipariş PaymentFailed olur, tekrar ödenebilir
