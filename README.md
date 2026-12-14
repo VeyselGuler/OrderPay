@@ -1,8 +1,14 @@
 # OrderPay – Sipariş ve Ödeme API'si
 
+[![CI](https://github.com/VeyselGuler/OrderPay/actions/workflows/ci.yml/badge.svg)](https://github.com/VeyselGuler/OrderPay/actions/workflows/ci.yml)
+
 ASP.NET Core 8 ile yazılmış bir e-ticaret sipariş ve ödeme servisi. Asıl odak, gerçek ödeme sistemlerinde
 karşılaşılan sorunlar: **çift tahsilatın önlenmesi (idempotency)**, **stok tutarlılığı**, **eşzamanlı istekler**
 ve **ödeme alınıp sipariş tamamlanamazsa otomatik iade**.
+
+Bu API'yi kullanan mağaza arayüzü: [OrderPay.Web](https://github.com/VeyselGuler/OrderPay.Web)
+
+[![Mağaza vitrini](https://raw.githubusercontent.com/VeyselGuler/OrderPay.Web/main/docs/images/vitrin.png)](https://github.com/VeyselGuler/OrderPay.Web)
 
 > An ASP.NET Core 8 order & payment API focused on real-world payment problems: idempotent charges,
 > stock consistency under concurrency, automatic refunds, iyzico integration, Redis caching and Docker.
@@ -23,7 +29,8 @@ ve **ödeme alınıp sipariş tamamlanamazsa otomatik iade**.
 - **Sipariş gizliliği:** Siparişi sadece sahibi, admin ya da erişim anahtarını (`X-Order-Key`) taşıyan misafir görebilir ve ödeyebilir. Diğer herkese 404 döner.
 - **Deneme saldırılarına karşı:** 5 hatalı girişte hesap 15 dakika kilitlenir; giriş, kayıt ve ödemede IP başına istek sınırı vardır (429).
 - **Merkezi hata yönetimi:** Tüm hatalar RFC 7807 `ProblemDetails` formatında döner (404 / 400 / 409 / 500).
-- **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (39 test).
+- **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (54 test).
+- **CI (GitHub Actions):** Her push'ta testler, eksik migration kontrolü ve gerçek SQL Server + Redis ile kayıttan ödemeye uçtan uca deneme (`tests/smoke.sh`).
 - **Docker Compose:** API + SQL Server + Redis tek komutla ayağa kalkar.
 
 ## Ödeme akışı
@@ -67,6 +74,12 @@ Veritabanı ilk açılışta migration'larla otomatik oluşturulur ve örnek ür
 
 ```bash
 dotnet test
+```
+
+Çalışan API'ye karşı uçtan uca deneme (`jq` gerekir):
+
+```bash
+tests/smoke.sh http://localhost:5080
 ```
 
 ## Hızlı deneme

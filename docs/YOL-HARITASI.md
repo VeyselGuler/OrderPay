@@ -15,4 +15,4 @@ Her adım tek başına çalışır durumda biter. Sıra, "bu olmadan satılamaz"
 | 7 | **Bildirim:** sipariş e-postaları, e-posta doğrulama, şifremi unuttum, outbox ve arka plan işi | Müşteri siparişinden haberdar olmalı | |
 | 8 | **Yönetim paneli özeti:** ciro, en çok satan, azalan stok | Mağaza sahibinin günlük ihtiyacı | |
 | 9 | **Yasal sayfalar:** KVKK, mesafeli satış sözleşmesi, iade koşulları | Türkiye'de satış için gerekli, metinleri bir hukukçu onaylamalı | |
-| 10 | **Canlıya alma:** CI, web için Docker, entegrasyon testleri, loglama, yedek, gizli anahtar yönetimi, demo adresi | Paylaşılabilir ve izlenebilir bir ürün | |
+| 10 | **Canlıya alma:** ~~CI~~ ✅, web için Docker, entegrasyon testleri, loglama, yedek, gizli anahtar yönetimi, demo adresi | Paylaşılabilir ve izlenebilir bir ürün | |

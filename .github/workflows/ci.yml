@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet build -c Release -warnaserror
+      - run: dotnet test -c Release --no-build
+      # Entity değişip migration eklenmediyse burada yakalanır.
+      - run: |
+          dotnet tool install --global dotnet-ef --version 8.0.11
+          dotnet ef migrations has-pending-model-changes -p src/OrderPay.Infrastructure -s src/OrderPay.Api --configuration Release --no-build
+
+  # API + SQL Server + Redis gerçekten ayağa kalkıyor mu, kayıttan ödemeye kadar çalışıyor mu?
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose up --build -d
+      - run: tests/smoke.sh http://localhost:8080
+      - if: failure()
+        run: docker compose logs --tail 200
