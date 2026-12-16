@@ -26,3 +26,9 @@ public class ConcurrencyException : Exception
 {
     public ConcurrencyException(string message) : base(message) { }
 }
+
+/// <summary>Ödeme sağlayıcısına ulaşılamadı veya cevabına güvenilemedi; sonuç bilinmiyor, sonra tekrar sorulmalı (HTTP 503).</summary>
+public class PaymentProviderException : Exception
+{
+    public PaymentProviderException(string message, Exception? inner = null) : base(message, inner) { }
+}

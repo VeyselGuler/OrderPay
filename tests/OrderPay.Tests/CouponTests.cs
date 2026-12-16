@@ -28,8 +28,8 @@ public class CouponTests
         var uow = new FakeUnitOfWork(_store);
         var cache = new FakeCache();
         _orders = new OrderService(orders, products, coupons, uow);
-        _payments = new PaymentService(orders, products, coupons, new FakePaymentRepository(_store), _provider, uow, cache);
-        _process = new OrderProcessService(orders, products, coupons, _provider, uow, cache);
+        _payments = TestData.Payments(_store, _provider, uow, cache);
+        _process = TestData.Process(_store, _provider, uow, cache);
         _coupons = new CouponService(coupons, orders, uow);
     }
 

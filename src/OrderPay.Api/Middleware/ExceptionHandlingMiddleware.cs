@@ -31,11 +31,15 @@ public class ExceptionHandlingMiddleware
                 NotFoundException => (StatusCodes.Status404NotFound, "Bulunamadı"),
                 BusinessRuleException => (StatusCodes.Status400BadRequest, "İşlem yapılamadı"),
                 ConcurrencyException => (StatusCodes.Status409Conflict, "Çakışma"),
+                PaymentProviderException => (StatusCodes.Status503ServiceUnavailable, "Ödeme sağlayıcısına ulaşılamadı"),
                 _ => (StatusCodes.Status500InternalServerError, "Beklenmeyen bir hata oluştu")
             };
 
             if (status == StatusCodes.Status500InternalServerError)
                 _logger.LogError(ex, "İşlenmeyen hata: {Path}", context.Request.Path);
+
+            else if (status == StatusCodes.Status503ServiceUnavailable)
+                _logger.LogWarning(ex, "Ödeme sağlayıcısı hatası: {Path}", context.Request.Path);
 
             var problem = new ProblemDetails
             {

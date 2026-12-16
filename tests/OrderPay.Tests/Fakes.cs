@@ -1,7 +1,9 @@
 using OrderPay.Core.Dtos;
 using OrderPay.Core.Entities;
+using OrderPay.Core.Enums;
 using OrderPay.Core.Exceptions;
 using OrderPay.Core.Interfaces;
+using OrderPay.Core.Services;
 
 namespace OrderPay.Tests;
 
@@ -9,6 +11,17 @@ public static class TestData
 {
     public static readonly ShippingAddressDto Address =
         new("Ayşe Yılmaz", "+90 532 123 45 67", "İstanbul", "Kadıköy", "Moda Cad. No: 1 D: 2");
+
+    public static Notifier Notifier(FakeStore s) => new(new FakeOutbox(s), new StoreSettings { BaseUrl = "https://magaza.test" });
+
+    public static PaymentCompletionService Completion(FakeStore s, IPaymentProvider provider, IUnitOfWork uow, ICacheService cache) =>
+        new(new FakeProductRepository(s), new FakeCouponRepository(s), new FakePaymentRepository(s), provider, uow, cache, Notifier(s));
+
+    public static OrderProcessService Process(FakeStore s, IPaymentProvider provider, IUnitOfWork uow, ICacheService cache) =>
+        new(new FakeOrderRepository(s), new FakeProductRepository(s), new FakeCouponRepository(s), provider, uow, cache, Notifier(s));
+
+    public static PaymentService Payments(FakeStore s, IPaymentProvider provider, IUnitOfWork uow, ICacheService cache) =>
+        new(new FakeOrderRepository(s), new FakePaymentRepository(s), provider, Completion(s, provider, uow, cache), uow);
 }
 
 /// <summary>Veritabanı olmadan servisleri test etmek için basit bellek içi sahte nesneler.</summary>
@@ -18,6 +31,7 @@ public class FakeStore
     public List<Coupon> Coupons { get; } = new();
     public List<Order> Orders { get; } = new();
     public List<PaymentTransaction> Payments { get; } = new();
+    public List<OutboxEmail> Emails { get; } = new();
     public int SaveCount { get; set; }
 
     /// <summary>true ise bir sonraki SaveChanges eşzamanlılık hatası fırlatır.</summary>
@@ -156,8 +170,29 @@ public class FakePaymentRepository : IPaymentTransactionRepository
         // Gerçek veritabanındaki unique index'in yerine geçer.
         if (_s.Payments.Any(p => p.IdempotencyKey == transaction.IdempotencyKey))
             throw new DuplicateKeyException("Bu kayıt zaten mevcut.");
+        transaction.Id = _s.Payments.Count + 1;
         _s.Payments.Add(transaction);
+        _s.Orders.Single(o => o.Id == transaction.OrderId).Payments.Add(transaction);
         return Task.CompletedTask;
+    }
+
+    public Task<PaymentTransaction?> GetByTokenAsync(string token, CancellationToken ct = default) =>
+        Task.FromResult(_s.Payments.FirstOrDefault(p => p.ProviderToken == token));
+
+    public Task<List<string>> GetOpenTokensAsync(DateTime createdBefore, int take, CancellationToken ct = default) =>
+        throw new NotSupportedException();
+
+    public Task<bool> TryCloseAsync(
+        PaymentTransaction transaction, PaymentStatus status, string? providerPaymentId, string? errorMessage,
+        CancellationToken ct = default)
+    {
+        if (transaction.Status != PaymentStatus.Processing
+            && !(transaction.Status == PaymentStatus.Failed && status != PaymentStatus.Failed))
+            return Task.FromResult(false);
+        transaction.Status = status;
+        transaction.ProviderPaymentId = providerPaymentId;
+        transaction.ErrorMessage = errorMessage;
+        return Task.FromResult(true);
     }
 }
 
@@ -181,6 +216,9 @@ public class FakeUnitOfWork : IUnitOfWork
     public async Task ExecuteInTransactionAsync(Func<Task> work, CancellationToken ct = default)
     {
         var stocks = _s.Products.ToDictionary(p => p, p => p.Stock);
+        var payments = _s.Payments.ToDictionary(p => p, p => p.Status);
+        var orders = _s.Orders.ToDictionary(o => o, o => (o.Status, o.PaidAt));
+        var emails = _s.Emails.Count;
         var uses = _s.Coupons.ToDictionary(c => c, c => c.UsedCount);
         try
         {
@@ -190,6 +228,9 @@ public class FakeUnitOfWork : IUnitOfWork
         {
             foreach (var (product, stock) in stocks) product.Stock = stock; // rollback
             foreach (var (coupon, used) in uses) coupon.UsedCount = used;
+            _s.Emails.RemoveRange(emails, _s.Emails.Count - emails);
+            foreach (var (payment, status) in payments) payment.Status = status;
+            foreach (var (order, old) in orders) (order.Status, order.PaidAt) = old;
             throw;
         }
     }
@@ -197,7 +238,7 @@ public class FakeUnitOfWork : IUnitOfWork
     public void DiscardChanges() { }
 }
 
-public class StubPaymentProvider : IPaymentProvider
+public class StubPaymentProvider : ICardPaymentProvider
 {
     public bool NextChargeSucceeds { get; set; } = true;
     public int ChargeCount { get; private set; }
@@ -236,6 +277,18 @@ public class StubPaymentProvider : IPaymentProvider
             throw new HttpRequestException("Sağlayıcı cevap vermedi (test).");
         Refunded.Add(providerPaymentId);
         return Task.FromResult(true);
+    }
+}
+
+public class FakeOutbox : IEmailOutbox
+{
+    private readonly FakeStore _s;
+    public FakeOutbox(FakeStore s) => _s = s;
+
+    public void Add(OutboxEmail email)
+    {
+        if (_s.Emails.All(e => e.Key != email.Key))
+            _s.Emails.Add(email);
     }
 }
 

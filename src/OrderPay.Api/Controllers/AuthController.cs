@@ -33,6 +33,26 @@ public class AuthController : ControllerBase
     public async Task<ActionResult<AuthResponse>> Refresh(RefreshRequest request, CancellationToken ct) =>
         await _auth.RefreshAsync(request.RefreshToken, ct) is { } session ? session : Unauthorized();
 
+    /// <summary>Şifre sıfırlama bağlantısını e-postayla gönderir. E-posta kayıtlı olmasa da 204 döner.</summary>
+    [HttpPost("forgot-password")]
+    [EnableRateLimiting(RateLimits.Sensitive)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> ForgotPassword(ForgotPasswordRequest request, CancellationToken ct)
+    {
+        await _auth.RequestPasswordResetAsync(request.Email, ct);
+        return NoContent();
+    }
+
+    /// <summary>E-postadaki bağlantıyla yeni şifre belirler. Tüm oturumlar kapanır.</summary>
+    [HttpPost("reset-password")]
+    [EnableRateLimiting(RateLimits.Sensitive)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> ResetPassword(ResetPasswordRequest request, CancellationToken ct)
+    {
+        await _auth.ResetPasswordAsync(request, ct);
+        return NoContent();
+    }
+
     /// <summary>Oturumu sunucuda da kapatır: refresh token artık kullanılamaz.</summary>
     [HttpPost("logout")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]

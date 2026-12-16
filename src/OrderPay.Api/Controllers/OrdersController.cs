@@ -16,9 +16,12 @@ public class OrdersController : ControllerBase
     private readonly OrderService _orders;
     private readonly PaymentService _payments;
     private readonly OrderProcessService _process;
+    private readonly HostedPaymentService _hosted;
 
-    public OrdersController(OrderService orders, PaymentService payments, OrderProcessService process)
+    public OrdersController(OrderService orders, PaymentService payments, OrderProcessService process,
+        HostedPaymentService hosted)
     {
+        _hosted = hosted;
         _process = process;
         _orders = orders;
         _payments = payments;
@@ -67,7 +70,16 @@ public class OrdersController : ControllerBase
         _orders.GetPagedAsync(query, ct);
 
     /// <summary>
-    /// Siparişi öder. "Idempotency-Key" başlığı zorunludur; aynı anahtarla tekrar gelen istek
+    /// iyzico'nun ödeme sayfasını açar ve adresini döner; müşteri oraya yönlendirilir. Açık bir sayfa varsa aynısı döner.
+    /// </summary>
+    [HttpPost("{id:int}/payment-page")]
+    [EnableRateLimiting(RateLimits.Sensitive)]
+    public Task<PaymentPageDto> OpenPaymentPage(
+        int id, [FromHeader(Name = "X-Order-Key")] string? orderKey, CancellationToken ct) =>
+        _hosted.StartAsync(id, Access(orderKey), ct);
+
+    /// <summary>
+    /// Siparişi kart bilgisiyle öder (sadece sahte sağlayıcı açıkken). "Idempotency-Key" başlığı zorunludur; aynı anahtarla tekrar gelen istek
     /// (ör. ağ kopması sonrası yeniden deneme) ikinci kez para çekmez, ilk sonucu döner.
     /// </summary>
     [HttpPost("{id:int}/payments")]

@@ -15,6 +15,9 @@ Swagger: http://localhost:8080/swagger (Docker ile). Rider'dan çalıştırırsa
 | 5b | `GET /api/orders/mine` | Üyenin kendi siparişleri (sayfalı). | Giriş yapan |
 | 6 | `GET /api/orders?page=1&pageSize=20` | Siparişleri sayfalı listeler (pageSize en fazla 100). Filtreler: `status=Paid`, `refundPending=true`. | **Admin** |
 | 7 | `POST /api/orders/{id}/payments` | Siparişi öder. `Idempotency-Key` başlığı zorunlu. Başarılıysa stok düşer, sipariş `Paid` olur. | Sahibi, admin veya `X-Order-Key` |
+| 7i | `POST /api/orders/{id}/payment-page` | iyzico açıkken 7'nin yerine geçer: ödeme sayfasının adresini döner. Açık sayfa varsa aynısını verir. | Sahibi, admin veya `X-Order-Key` |
+| 7j | `POST /api/payments/finish` | `{ "token": "..." }`. Sonucu iyzico'ya sorar: `Paid`, `Failed`, `Refunded` veya `Pending`. | Token'ı bilen |
+| 7k | `POST /api/payments/iyzico/webhook` | iyzico'nun bildirimi. İçindeki token'la 7j ile aynı işi yapar. | iyzico |
 | 7a | `GET /api/coupons/{code}?subtotal=1000` | Sepet için indirim önizlemesi. Geçersizse nedeniyle 400. Siparişe `couponCode` alanıyla eklenir. | Herkes |
 | 7b | `POST /api/orders/{id}/cancel` | İptal eder. Ödendiyse stok geri eklenir ve para iade edilir. Hazırlanmaya başlayan siparişi sadece admin iptal edebilir. | Sahibi, admin veya `X-Order-Key` |
 | 7c | `POST /api/orders/{id}/return` | Teslimden sonraki 14 gün içinde iade ister. `reason` zorunlu. | Sahibi, admin veya `X-Order-Key` |
@@ -27,6 +30,9 @@ Swagger: http://localhost:8080/swagger (Docker ile). Rider'dan çalıştırırsa
 | 9 | `POST /api/auth/login` | Üye ve admin girişi. 15 dakikalık JWT ve 14 günlük refresh token döner. | Herkes |
 | 10 | `POST /api/auth/refresh` | Refresh token'ı yenisiyle değiştirir. Her token bir kez kullanılır. | Refresh token |
 | 11 | `POST /api/auth/logout` | Oturumun refresh token'larını iptal eder. | Refresh token |
+| 12 | `POST /api/auth/forgot-password` | `{ "email": "..." }`. Kayıtlıysa sıfırlama bağlantısı e-postayla gider. Her durumda 204. | Herkes |
+| 13 | `POST /api/auth/reset-password` | `{ "token": "...", "newPassword": "..." }`. Bağlantı geçersizse 400. Tüm oturumlar kapanır. | E-postadaki bağlantı |
+| 14 | `GET /api/admin/dashboard?days=30` | Ciro, sipariş sayıları, günlük ciro, en çok satanlar, azalan stok, bekleyen işler. | **Admin** |
 
 Sipariş durumları: `Pending` (ödeme bekliyor) → `Paid` (ödendi) veya `PaymentFailed` (reddedildi, yeni key ile tekrar denenebilir).
 
@@ -160,7 +166,7 @@ Pending / PaymentFailed ──ödeme──> Paid ──> Preparing ──> Shipp
 
 **Neden önce kaydedip sonra iade ediyoruz?** Önce parayı iade etseydik, aynı anda gelen iki iptal parayı iki kez iade edebilirdi. Önce kaydedince `RowVersion` yüzünden sadece biri geçer, diğeri 409 alır ve sağlayıcıya hiç gitmez. Admin aynı anda siparişi hazırlamaya başlarsa da sadece ilk işlem geçerli olur.
 
-**Sağlayıcı cevap vermezse?** Sipariş iptal kalır, ödeme `RefundPending` olur ve admin listesinde görünür. Bilinen sınır: sağlayıcı iadeyi yapıp cevabı yolda kaybolduysa tekrar denemek "zaten iade edilmiş" hatası döner ve kayıt bekliyor görünür; bu durumda sağlayıcı panelinden bakmak gerekir. Webhook adımıyla otomatikleşecek.
+**Sağlayıcı cevap vermezse?** Sipariş iptal kalır, ödeme `RefundPending` olur ve admin listesinde görünür. Bilinen sınır: sağlayıcı iadeyi yapıp cevabı yolda kaybolduysa tekrar denemek "zaten iade edilmiş" hatası döner ve kayıt bekliyor görünür; bu durumda sağlayıcı panelinden bakmak gerekir.
 
 ### 9. Kupon ve komisyon
 
@@ -172,7 +178,36 @@ Pending / PaymentFailed ──ödeme──> Paid ──> Preparing ──> Shipp
 
 **Komisyon neden siparişe kopyalanıyor?** Oran sonradan değişse de geçmiş siparişin borcu değişmemeli. Teslimden 14 gün sonra kesinleşir; iptal ve iade edilen sipariş komisyon kazandırmaz. Ortağa yapılan ödemenin takibi henüz yok.
 
-### 10. Cache'i gözünle gör (isteğe bağlı)
+### 10. iyzico ile ödeme
+
+Kurulum README'de. `POST /api/orders/{id}/payment-page` → dönen adresi tarayıcıda aç, test kartıyla öde. Siteye dönmeden sekmeyi kapatsan bile sipariş birkaç dakika içinde `Paid` olur.
+
+**Kart neden iyzico'nun sayfasında?** Kart numarası sunucumuzdan geçerse PCI-DSS yükümlülüğü büyür ve sızarsa sorumlusu biz oluruz. 3D Secure'u da iyzico yürütür.
+
+**Siteye dönen müşterinin "ödedim" demesine neden güvenmiyoruz?** Tarayıcıdan gelen her şey değiştirilebilir. Dönüşten ve webhook'tan sadece token alınır, sonuç iyzico'ya sorulur. Gelen cevabın imzası, tutarı, para birimi ve sipariş numarası kontrol edilir. İmza cevabın iyzico'dan geldiğini, diğerleri bu siparişe ait olduğunu gösterir.
+
+**Aynı ödeme üç yerden aynı anda bildirilirse?** Sipariş tamamlanırken ilk iş `UPDATE PaymentTransactions SET Status = Success WHERE Id = .. AND Status IN (Processing, Failed)`. Sadece biri 1 satır günceller ve devam eder. Bu kontrol olmasaydı ikincisi "sipariş zaten ödenmiş" deyip geçerli ödemeyi iade edebilirdi.
+
+**Müşteri öderken sipariş iptal edilirse ya da stok biterse?** Transaction geri alınır, önce `RefundPending` yazılır, sonra para iade edilir. Aynı gün iptal (`/payment/cancel`), gün geçtiyse iade (`/v2/payment/refund`).
+
+**iyzico cevap vermezse?** "Ödenmedi" sayılmaz. Ödeme `Processing` kalır, 503 döner ve arka plan işi tekrar sorar.
+
+### 11. E-postalar ve şifremi unuttum
+
+`docker compose up sqlserver redis mailpit -d` ile Mailpit'i de aç, sonra http://localhost:8025 adresine bak.
+
+1. Bir sipariş ver ve öde: "Siparişini aldık" e-postası gelir. İçindeki bağlantıyı gizli pencerede aç; misafir siparişi açılır.
+2. Admin olarak hazırla ve kargoya ver: "Siparişin kargoda" gelir. "Hazırlanıyor" için e-posta gitmez, müşteriye yeni bir şey söylemiyor.
+3. `forgot-password` çağır, e-postadaki bağlantıdaki `token` ile `reset-password` çağır. Aynı token ikinci kez 400 alır.
+4. Mailpit'i durdur (`docker stop orderpay-mailpit-1`) ve bir sipariş öde: ödeme yine başarılı. Mailpit'i başlatınca e-posta birkaç dakika içinde gelir.
+
+**Neden e-postayı hemen göndermiyoruz?** Siparişi kaydedip sonra göndersek, uygulama arada kapanırsa e-posta hiç gitmez. Önce gönderip sonra kaydetsek, kayıt başarısız olursa müşteriye olmayan bir sipariş için e-posta gitmiş olur. Outbox'ta e-posta siparişle aynı transaction'da yazılır: ikisi birlikte ya vardır ya yoktur. Gönderim "en az bir kez" çalışır; çok nadir bir e-posta iki kez gidebilir, hiç gitmemesinden iyidir.
+
+**Birden fazla API kopyası aynı e-postayı iki kez göndermez mi?** Gönderici e-postayı önce `UPDATE ... SET LockedUntil = .. WHERE Id = .. AND (LockedUntil IS NULL OR LockedUntil < şimdi)` ile sahiplenir; sadece bir kopya 1 satır günceller.
+
+**Şifre sıfırlamada neye dikkat ettik?** Kayıtlı olmayan e-postaya da aynı cevap (üye listesi sızmasın), token'ın sadece SHA-256 özeti saklanır, 30 dakika geçerli ve tek kullanımlık, yeni bağlantı istenince eskisi geçersiz olur, sayfa `Referrer-Policy: no-referrer` ile açılır, şifre değişince tüm refresh token'lar iptal edilir ve kullanıcıya "şifren değişti" e-postası gider.
+
+### 12. Cache'i gözünle gör (isteğe bağlı)
 ```bash
 docker exec -it orderpay-redis-1 redis-cli keys '*'
 ```

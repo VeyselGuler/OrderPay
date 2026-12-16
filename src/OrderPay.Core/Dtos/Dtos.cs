@@ -84,3 +84,14 @@ public record PaymentResultDto(
     string? ProviderPaymentId,
     string? ErrorMessage,
     bool IsReplay);
+
+/// <summary>HostedPage true ise müşteri sağlayıcının sayfasına yönlendirilir, kart formu gösterilmez.</summary>
+public record PaymentOptionsDto(bool HostedPage);
+
+public record PaymentPageDto(string Url);
+
+public record FinishPaymentRequest(string Token);
+
+public enum HostedPaymentOutcome { Pending, Failed, Paid, Refunded }
+
+public record HostedPaymentDto(int OrderId, HostedPaymentOutcome Outcome, string? Message);

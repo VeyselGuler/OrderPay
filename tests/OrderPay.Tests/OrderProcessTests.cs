@@ -26,8 +26,8 @@ public class OrderProcessTests
         var uow = new FakeUnitOfWork(_store);
         var cache = new FakeCache();
         _orders = new OrderService(orders, products, new FakeCouponRepository(_store), uow);
-        _payments = new PaymentService(orders, products, new FakeCouponRepository(_store), new FakePaymentRepository(_store), _provider, uow, cache);
-        _process = new OrderProcessService(orders, products, new FakeCouponRepository(_store), _provider, uow, cache);
+        _payments = TestData.Payments(_store, _provider, uow, cache);
+        _process = TestData.Process(_store, _provider, uow, cache);
     }
 
     private int Stock => _store.Products.Single().Stock;
@@ -36,8 +36,6 @@ public class OrderProcessTests
     {
         var order = await _orders.CreateAsync(new CreateOrderRequest("a@test.com", new() { new(1, 2) }, TestData.Address), 7);
         await _payments.PayAsync(order.Id, new PayOrderRequest("A", "5528790000000008", "12", "2099", "123"), $"k{order.Id}");
-        // Gerçekte EF, ödeme kaydını siparişe bağlar; sahte depo bağlamıyor.
-        _store.Orders.Single(o => o.Id == order.Id).Payments.AddRange(_store.Payments.Where(p => p.OrderId == order.Id));
         return order.Id;
     }
 

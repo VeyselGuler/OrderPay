@@ -17,6 +17,20 @@ public interface IUserRepository
     /// <summary>Token hâlâ geçerliyse iptal eder. Aynı token iki kez kullanılırsa sadece ilki true alır.</summary>
     Task<bool> TryRevokeAsync(int refreshTokenId, CancellationToken ct = default);
     Task RevokeFamilyAsync(Guid familyId, CancellationToken ct = default);
+
+    /// <summary>Kullanıcının tüm cihazlardaki oturumlarını kapatır (şifre değişince).</summary>
+    Task RevokeAllAsync(int userId, CancellationToken ct = default);
+
+    Task AddResetTokenAsync(PasswordResetToken token, CancellationToken ct = default);
+
+    /// <summary>Kullanıcının kullanılmamış eski sıfırlama bağlantılarını geçersiz yapar.</summary>
+    Task InvalidateResetTokensAsync(int userId, CancellationToken ct = default);
+
+    /// <summary>Kullanılmamış ve süresi geçmemiş bağlantıyı kullanıcısıyla (takip edilen) getirir.</summary>
+    Task<PasswordResetToken?> GetValidResetTokenAsync(string tokenHash, DateTime now, CancellationToken ct = default);
+
+    /// <summary>Bağlantıyı tek UPDATE ile kullanıldı yapar; aynı bağlantı iki kez gelirse sadece ilki true alır.</summary>
+    Task<bool> TryUseResetTokenAsync(int tokenId, CancellationToken ct = default);
 }
 
 public interface IPasswordHasher

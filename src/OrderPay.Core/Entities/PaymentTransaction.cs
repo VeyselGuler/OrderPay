@@ -11,6 +11,11 @@ public class PaymentTransaction
     // tekrar ödeme çekmez, ilk sonucu döner (çift tahsilatı engeller).
     public string IdempotencyKey { get; set; } = string.Empty;
 
+    // Ödeme sağlayıcının sayfasında yapılıyorsa dolu; kartı bizim gönderdiğimiz akışta null.
+    public string? ProviderToken { get; set; }
+    public string? PaymentPageUrl { get; set; }
+    public DateTime? ExpiresAt { get; set; }
+
     public string Provider { get; set; } = string.Empty;
     public string? ProviderPaymentId { get; set; }
     public decimal Amount { get; set; }

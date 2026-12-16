@@ -15,16 +15,25 @@ services:
     ports:
       - "6379:6379"
 
+  # Yerel e-posta kutusu: gönderilen e-postalar http://localhost:8025 adresinde görünür, kimseye gitmez.
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
   api:
     build: .
     depends_on:
       - sqlserver
       - redis
+      - mailpit
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__Default: "Server=sqlserver,1433;Database=OrderPay;User Id=sa;Password=OrderPay!2026;TrustServerCertificate=True"
       ConnectionStrings__Redis: "redis:6379"
       Payment__Provider: "Fake"
+      Email__SmtpHost: "mailpit"
     ports:
       - "8080:8080"
     volumes:

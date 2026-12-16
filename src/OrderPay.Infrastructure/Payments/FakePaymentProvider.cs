@@ -9,7 +9,7 @@ namespace OrderPay.Infrastructure.Payments;
 ///   4129111111111111 → kart bloke
 ///   diğer tüm kartlar → başarılı
 /// </summary>
-public class FakePaymentProvider : IPaymentProvider
+public class FakePaymentProvider : ICardPaymentProvider
 {
     private static readonly Dictionary<string, string> FailingCards = new()
     {

@@ -1,5 +1,6 @@
 using OrderPay.Core.Dtos;
 using OrderPay.Core.Entities;
+using OrderPay.Core.Enums;
 
 namespace OrderPay.Core.Interfaces;
 
@@ -37,6 +38,12 @@ public interface IOrderRepository
     Task AddAsync(Order order, CancellationToken ct = default);
 }
 
+public interface IDashboardQueries
+{
+    /// <param name="fromUtc">Dönemin başlangıcı (Türkiye saatiyle gece yarısı).</param>
+    Task<DashboardData> GetAsync(DateTime fromUtc, int lowStockLimit, int top, CancellationToken ct = default);
+}
+
 public interface ICouponRepository
 {
     Task<Coupon?> GetByCodeAsync(string code, CancellationToken ct = default);
@@ -54,6 +61,18 @@ public interface ICouponRepository
 public interface IPaymentTransactionRepository
 {
     Task<PaymentTransaction?> GetByIdempotencyKeyAsync(string key, CancellationToken ct = default);
+    Task<PaymentTransaction?> GetByTokenAsync(string token, CancellationToken ct = default);
+
+    /// <summary>Sağlayıcının sayfasında başlayıp sonucu hâlâ bilinmeyen ödemelerin token'ları.</summary>
+    Task<List<string>> GetOpenTokensAsync(DateTime createdBefore, int take, CancellationToken ct = default);
+
+    /// <summary>
+    /// Sonuçlanmamış ödemeyi tek bir UPDATE ile kapatır. false dönerse ödemeyi başka bir istek sonuçlandırmıştır:
+    /// müşterinin dönüşü, webhook ve arka plan kontrolü aynı ödeme için aynı anda gelebilir.
+    /// </summary>
+    Task<bool> TryCloseAsync(
+        PaymentTransaction transaction, PaymentStatus status, string? providerPaymentId, string? errorMessage,
+        CancellationToken ct = default);
     Task AddAsync(PaymentTransaction transaction, CancellationToken ct = default);
 }
 

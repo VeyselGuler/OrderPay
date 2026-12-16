@@ -16,6 +16,8 @@ public class AppDbContext : DbContext
     public DbSet<OrderEvent> OrderEvents => Set<OrderEvent>();
     public DbSet<User> Users => Set<User>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
+    public DbSet<OutboxEmail> OutboxEmails => Set<OutboxEmail>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -97,6 +99,24 @@ public class AppDbContext : DbContext
             e.HasOne(t => t.User).WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
+        b.Entity<PasswordResetToken>(e =>
+        {
+            e.Property(t => t.TokenHash).HasMaxLength(64).IsRequired();
+            e.HasIndex(t => t.TokenHash).IsUnique();
+            e.HasIndex(t => t.UserId);
+            e.HasOne(t => t.User).WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<OutboxEmail>(e =>
+        {
+            e.Property(x => x.Key).HasMaxLength(100).IsRequired();
+            e.Property(x => x.To).HasMaxLength(256).IsRequired();
+            e.Property(x => x.Subject).HasMaxLength(200).IsRequired();
+            e.Property(x => x.LastError).HasMaxLength(500);
+            // Gönderici sadece bekleyenlere bakar; gönderilmiş binlerce e-posta taramayı yavaşlatmasın.
+            e.HasIndex(x => x.NextAttemptAt).HasFilter("[SentAt] IS NULL");
+        });
+
         b.Entity<OrderItem>(e =>
         {
             e.Property(i => i.ProductName).HasMaxLength(200).IsRequired();
@@ -109,6 +129,9 @@ public class AppDbContext : DbContext
             // Veritabanı seviyesinde de garanti: aynı anahtarla ikinci kayıt atılamaz.
             e.HasIndex(p => p.IdempotencyKey).IsUnique();
             e.Property(p => p.IdempotencyKey).HasMaxLength(100).IsRequired();
+            e.Property(p => p.ProviderToken).HasMaxLength(100);
+            e.HasIndex(p => p.ProviderToken).IsUnique(); // null olanlar index'e girmez
+            e.Property(p => p.PaymentPageUrl).HasMaxLength(500);
             e.Property(p => p.Provider).HasMaxLength(30).IsRequired();
             e.Property(p => p.ProviderPaymentId).HasMaxLength(100);
             e.Property(p => p.Amount).HasPrecision(18, 2);

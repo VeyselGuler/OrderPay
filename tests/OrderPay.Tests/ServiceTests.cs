@@ -31,7 +31,7 @@ public class ServiceTests
         var uow = new FakeUnitOfWork(_store);
 
         _orders = new OrderService(orderRepo, productRepo, new FakeCouponRepository(_store), uow);
-        _payments = new PaymentService(orderRepo, productRepo, new FakeCouponRepository(_store), new FakePaymentRepository(_store), _provider, uow, _cache);
+        _payments = TestData.Payments(_store, _provider, uow, _cache);
         _productService = new ProductService(productRepo, uow, _cache, _images);
     }
 

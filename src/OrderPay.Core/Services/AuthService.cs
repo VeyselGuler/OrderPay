@@ -16,14 +16,18 @@ public class AuthService
     public const int MaxFailedLogins = 5;
     public static readonly TimeSpan LockDuration = TimeSpan.FromMinutes(15);
     public static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(14);
+    public static readonly TimeSpan ResetLinkLifetime = TimeSpan.FromMinutes(30);
 
     private readonly IUserRepository _users;
     private readonly IPasswordHasher _hasher;
     private readonly IAccessTokenIssuer _accessTokens;
     private readonly IUnitOfWork _uow;
+    private readonly Notifier _notifier;
 
-    public AuthService(IUserRepository users, IPasswordHasher hasher, IAccessTokenIssuer accessTokens, IUnitOfWork uow)
+    public AuthService(
+        IUserRepository users, IPasswordHasher hasher, IAccessTokenIssuer accessTokens, IUnitOfWork uow, Notifier notifier)
     {
+        _notifier = notifier;
         _users = users;
         _hasher = hasher;
         _accessTokens = accessTokens;
@@ -106,6 +110,49 @@ public class AuthService
         var stored = await _users.GetRefreshTokenAsync(HashToken(refreshToken), ct);
         if (stored is not null)
             await _users.RevokeFamilyAsync(stored.FamilyId, ct);
+    }
+
+    /// <summary>
+    /// Şifremi unuttum. Kayıtlı olsun olmasın aynı cevap döner; yoksa bu uç "hangi e-postalar üye" sorusuna cevap verirdi.
+    /// Bağlantı e-postayla gider, cevapta dönmez.
+    /// </summary>
+    public async Task RequestPasswordResetAsync(string email, CancellationToken ct = default)
+    {
+        var user = await _users.GetByEmailAsync(EmailRules.Normalize(email ?? string.Empty), ct);
+        if (user is null)
+            return;
+
+        await _users.InvalidateResetTokensAsync(user.Id, ct); // aynı anda sadece son gönderilen bağlantı geçerli
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        await _users.AddResetTokenAsync(new PasswordResetToken
+        {
+            UserId = user.Id, TokenHash = HashToken(token), ExpiresAt = DateTime.UtcNow + ResetLinkLifetime
+        }, ct);
+        _notifier.PasswordReset(user, token, ResetLinkLifetime);
+        await _uow.SaveChangesAsync(ct);
+    }
+
+    /// <summary>Yeni şifreyi kaydeder, hesap kilidini açar ve tüm oturumları kapatır.</summary>
+    public async Task ResetPasswordAsync(ResetPasswordRequest request, CancellationToken ct = default)
+    {
+        if (request.NewPassword is null || request.NewPassword.Length is < 8 or > 128)
+            throw new BusinessRuleException("Şifre 8 ile 128 karakter arasında olmalı.");
+
+        var stored = string.IsNullOrWhiteSpace(request.Token)
+            ? null
+            : await _users.GetValidResetTokenAsync(HashToken(request.Token), DateTime.UtcNow, ct);
+        if (stored is null || !await _users.TryUseResetTokenAsync(stored.Id, ct))
+            throw new BusinessRuleException("Bağlantı geçersiz ya da süresi dolmuş. Şifremi unuttum ile yeni bir bağlantı iste.");
+
+        var user = stored.User;
+        user.PasswordHash = _hasher.Hash(request.NewPassword);
+        user.FailedLoginCount = 0;
+        user.LockedUntil = null;
+        _notifier.PasswordChanged(user);
+        await _uow.SaveChangesAsync(ct);
+
+        // Şifreyi çalan biri açık oturumla devam edemesin.
+        await _users.RevokeAllAsync(user.Id, ct);
     }
 
     /// <summary>İlk kurulumda ayarlardaki bilgilerle admin hesabı açar. Admin varsa hiçbir şey yapmaz.</summary>

@@ -1,6 +1,8 @@
 @host = http://localhost:5080
 # Sipariş oluşturunca dönen accessKey değerini buraya yapıştır
 @orderKey = 
+# Admin girişinden dönen accessToken
+@adminToken = 
 
 ### Ürünleri listele (ikinci istekte cache'ten gelir)
 GET {{host}}/api/products
@@ -46,6 +48,10 @@ X-Order-Key: {{orderKey}}
   "cvc": "123"
 }
 
+### iyzico açıkken: ödeme sayfasının adresini al, tarayıcıda aç
+POST {{host}}/api/orders/1/payment-page
+X-Order-Key: {{orderKey}}
+
 ### Admin girişi
 POST {{host}}/api/auth/login
 Content-Type: application/json
@@ -57,3 +63,13 @@ POST {{host}}/api/auth/register
 Content-Type: application/json
 
 { "fullName": "Demo Musteri", "email": "musteri@example.com", "password": "en-az-8-karakter" }
+
+### Şifremi unuttum (bağlantı Mailpit'e düşer: http://localhost:8025)
+POST {{host}}/api/auth/forgot-password
+Content-Type: application/json
+
+{ "email": "musteri@example.com" }
+
+### Yönetim özeti (Admin token'ı gerekir)
+GET {{host}}/api/admin/dashboard?days=30
+Authorization: Bearer {{adminToken}}

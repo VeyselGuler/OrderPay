@@ -130,6 +130,35 @@ public class PaymentTransactionRepository : IPaymentTransactionRepository
     public Task<PaymentTransaction?> GetByIdempotencyKeyAsync(string key, CancellationToken ct = default) =>
         _db.PaymentTransactions.AsNoTracking().FirstOrDefaultAsync(p => p.IdempotencyKey == key, ct);
 
+    public Task<PaymentTransaction?> GetByTokenAsync(string token, CancellationToken ct = default) =>
+        _db.PaymentTransactions.AsNoTracking().FirstOrDefaultAsync(p => p.ProviderToken == token, ct);
+
+    public Task<List<string>> GetOpenTokensAsync(DateTime createdBefore, int take, CancellationToken ct = default) =>
+        _db.PaymentTransactions
+            .Where(p => p.Status == PaymentStatus.Processing && p.ProviderToken != null && p.CreatedAt < createdBefore)
+            .OrderByDescending(p => p.Id)
+            .Take(take)
+            .Select(p => p.ProviderToken!)
+            .ToListAsync(ct);
+
+    public async Task<bool> TryCloseAsync(
+        PaymentTransaction transaction, PaymentStatus status, string? providerPaymentId, string? errorMessage,
+        CancellationToken ct = default)
+    {
+        // Başarısız sayılmış deneme sonradan ödenebilir (aynı sayfada ikinci kart) ama ödenmiş olan başarısız yapılamaz.
+        var updated = await _db.PaymentTransactions
+            .Where(p => p.Id == transaction.Id
+                        && (p.Status == PaymentStatus.Processing
+                            || (p.Status == PaymentStatus.Failed && status != PaymentStatus.Failed)))
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(p => p.Status, status)
+                .SetProperty(p => p.ProviderPaymentId, providerPaymentId)
+                .SetProperty(p => p.ErrorMessage, errorMessage), ct);
+
+        await _db.Entry(transaction).ReloadAsync(ct); // ExecuteUpdate bellekteki nesneyi güncellemez
+        return updated == 1;
+    }
+
     public async Task AddAsync(PaymentTransaction transaction, CancellationToken ct = default) =>
         await _db.PaymentTransactions.AddAsync(transaction, ct);
 }

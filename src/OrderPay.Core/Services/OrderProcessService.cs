@@ -20,11 +20,13 @@ public class OrderProcessService
     private readonly IPaymentProvider _provider;
     private readonly IUnitOfWork _uow;
     private readonly ICacheService _cache;
+    private readonly Notifier _notifier;
 
     public OrderProcessService(
         IOrderRepository orders, IProductRepository products, ICouponRepository coupons, IPaymentProvider provider,
-        IUnitOfWork uow, ICacheService cache)
+        IUnitOfWork uow, ICacheService cache, Notifier notifier)
     {
+        _notifier = notifier;
         _coupons = coupons;
         _orders = orders;
         _products = products;
@@ -77,9 +79,9 @@ public class OrderProcessService
             throw new BusinessRuleException("Kargo firması ve takip numarası zorunlu, en fazla 50 karakter olabilir.");
 
         var order = await LoadForAdminAsync(id, ct);
-        Move(order, OrderStatus.Shipped, $"{carrier}, takip no: {tracking}");
-        order.Carrier = carrier;
+        order.Carrier = carrier; // e-posta Move içinde yazıldığı için önce
         order.TrackingNumber = tracking;
+        Move(order, OrderStatus.Shipped, $"{carrier}, takip no: {tracking}");
         return await SaveAsync(order, ct);
     }
 
@@ -104,7 +106,7 @@ public class OrderProcessService
         {
             if (string.IsNullOrWhiteSpace(request.Note))
                 throw new BusinessRuleException("İadeyi neden reddettiğini yaz; müşteri bu notu görecek.");
-            Move(order, OrderStatus.Delivered, $"İade reddedildi: {request.Note.Trim()}");
+            Move(order, OrderStatus.Delivered, $"İade reddedildi: {request.Note.Trim()}", request.Note.Trim());
             return await SaveAsync(order, ct);
         }
 
@@ -164,7 +166,7 @@ public class OrderProcessService
         await _uow.SaveChangesAsync(CancellationToken.None);
     }
 
-    private static void Move(Order order, OrderStatus to, string? note = null)
+    private void Move(Order order, OrderStatus to, string? note = null, string? customerNote = null)
     {
         if (!OrderRules.CanMove(order.Status, to))
             throw InvalidMove();
@@ -173,8 +175,10 @@ public class OrderProcessService
         if (note?.Length > MaxNoteLength)
             throw new BusinessRuleException($"Açıklama en fazla {MaxNoteLength} karakter olabilir.");
 
+        var from = order.Status;
         order.Status = to;
         order.Events.Add(new OrderEvent { OrderId = order.Id, Status = to, Note = note });
+        _notifier.OrderChanged(order, from, customerNote); // aynı SaveChanges ile kaydedilir
     }
 
     private static BusinessRuleException InvalidMove() =>

@@ -18,7 +18,8 @@ Bu API'yi kullanan mağaza arayüzü: [OrderPay.Web](https://github.com/VeyselGu
 - **Katmanlı mimari (N-Tier):** `Core` (iş kuralları, dış bağımlılık yok) → `Infrastructure` (EF Core, Redis, ödeme sağlayıcıları) → `Api`
 - **Idempotent ödeme:** `Idempotency-Key` başlığı ile aynı istek tekrar gelirse ikinci kez para çekilmez, ilk sonuç döner. Key, karta gitmeden önce `Processing` kaydıyla rezerve edilir ve unique index sayesinde aynı anda gelen ikinci istek karta hiç ulaşmadan 409 alır.
 - **Stok tutarlılığı:** Stok tek bir koşullu `UPDATE` ile düşer (`... SET Stock = Stock - 1 WHERE Stock >= 1`); aynı ürünü aynı anda alan müşteriler birbirini engellemez, stok eksiye inmez. Ödeme alındıktan sonra stok tükenirse ödeme **otomatik iade** edilir.
-- **Ödeme sağlayıcı soyutlaması:** `IPaymentProvider` arayüzü. `Fake` (internet gerektirmez) ve **iyzico sandbox** (IYZWSv2 HMAC-SHA256 imzalama, SDK'sız) uygulamaları var. PayTR veya banka sanal POS'u aynı arayüzle eklenebilir.
+- **Ödeme sağlayıcı soyutlaması:** `Fake` (internet gerektirmez, kart formu bizde) ve **iyzico Ödeme Formu** (SDK'sız, istek ve cevap imzası HMAC-SHA256). iyzico'da kart ve 3D Secure iyzico'nun sayfasındadır, kart bilgisi sunucumuza uğramaz.
+- **Mutabakat:** Müşteri öder ama siteye dönmezse sipariş yine tamamlanır. Müşterinin dönüşü, webhook ve arka plan kontrolü aynı ödemeyi bildirebilir; siparişi sadece ilki değiştirir. Bildirimin içeriğine değil, iyzico'ya sorulan sonuca güvenilir.
 - **Fiyat güvenliği:** Sipariş tutarı istemciden alınmaz, her zaman veritabanındaki fiyattan hesaplanır.
 - **Redis cache (Cache-Aside):** Ürün listesi Redis'te tutulur, ürün eklenince geçersiz kılınır. Redis yoksa bellek içi cache'e düşer; cache hatası uygulamayı durdurmaz.
 - **Ürün kataloğu:** Kategori, açıklama, görsel; Türkçe karakterden bağımsız arama ("monitor" → "Monitör"), kategori filtresi ve fiyata göre sıralama.
@@ -32,7 +33,10 @@ Bu API'yi kullanan mağaza arayüzü: [OrderPay.Web](https://github.com/VeyselGu
 - **Sipariş süreci:** Teslimat adresi siparişe kopyalanır. Durumlar (hazırlanıyor, kargoda, teslim edildi, iade) tek bir geçiş tablosundan geçer, adım atlanamaz ve her adım sipariş geçmişine yazılır.
 - **İptal ve iade:** Önce karar, stok ve "iade borcu" tek transaction'da kaydedilir, sonra ödeme sağlayıcısı çağrılır. Böylece aynı anda gelen iki iptal parayı iki kez iade edemez; sağlayıcı cevap vermezse borç `RefundPending` olarak görünür kalır ve tekrar denenebilir.
 - **Kupon ve komisyon:** Yüzde veya sabit indirim, alt sepet tutarı, son tarih, kullanım limiti. Son kullanım hakkına aynı anda gelen ödemelerden sadece biri geçer (stokla aynı koşullu `UPDATE`). Satış ortağının komisyonu sipariş anında hesaplanıp siparişe yazılır, iade süresi dolunca kesinleşir.
-- **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (91 test).
+- **E-posta bildirimleri (outbox):** Sipariş ödendi, kargoda, teslim edildi, iptal ve iade e-postaları siparişi değiştiren işlemle aynı transaction'da `OutboxEmails` tablosuna yazılır; arka plandaki iş gönderir. SMTP kapalıysa sipariş yine tamamlanır, e-posta artan aralıklarla tekrar denenir. Misafir, e-postadaki bağlantıyla siparişini başka cihazdan da açabilir.
+- **Şifremi unuttum:** 30 dakika geçerli, tek kullanımlık bağlantı; veritabanında sadece özeti durur. Kayıtlı olmayan e-postaya da aynı cevap döner. Şifre değişince tüm oturumlar kapanır.
+- **Yönetim özeti:** Son 7/30/90 günün cirosu, ortalama sepet, iptal ve iadeler, günlük ciro, en çok satanlar, stoğu azalanlar ve bekleyen işler. Hesap veritabanında `GROUP BY` ile yapılır.
+- **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (122 test).
 - **CI (GitHub Actions):** Her push'ta testler, eksik migration kontrolü ve gerçek SQL Server + Redis ile kayıttan ödemeye uçtan uca deneme (`tests/smoke.sh`).
 - **Docker Compose:** API + SQL Server + Redis tek komutla ayağa kalkar.
 
@@ -55,6 +59,18 @@ POST /api/orders/{id}/payments   (Idempotency-Key: abc-123)
              ödeme alındı ama stok bitti / sipariş zaten ödendi → ödeme İADE edilir
 ```
 
+iyzico açıkken akış:
+
+```
+POST /api/orders/{id}/payment-page ──► müşteri iyzico'nun sayfasına gider (kart + 3D Secure)
+        │
+        ├─ müşteri mağazaya döner  ──► POST /api/payments/finish          ┐
+        ├─ iyzico bildirim gönderir ─► POST /api/payments/iyzico/webhook   ├─► sonuç iyzico'ya sorulur
+        └─ ikisi de olmazsa ─────────► arka plan kontrolü (2 dakikada bir) ┘   (imza, tutar, sipariş no kontrolü)
+                                                                                   │
+                                       ödeme kaydını sahiplenen İLK istek siparişi tamamlar ya da parayı iade eder
+```
+
 ## Çalıştırma
 
 ### Docker ile (önerilen)
@@ -63,11 +79,11 @@ POST /api/orders/{id}/payments   (Idempotency-Key: abc-123)
 docker compose up --build
 ```
 
-Swagger: http://localhost:8080/swagger
+Swagger: http://localhost:8080/swagger · Giden e-postalar: http://localhost:8025 (Mailpit, kimseye gerçekten gitmez)
 
 ### Rider / Visual Studio ile
 
-1. SQL Server'ı başlat: `docker compose up sqlserver redis -d`
+1. SQL Server, Redis ve Mailpit'i başlat: `docker compose up sqlserver redis mailpit -d`
 2. `src/OrderPay.Api` projesini çalıştır → http://localhost:5080/swagger
 3. Örnek istekler: `src/OrderPay.Api/OrderPay.Api.http`
 
@@ -111,7 +127,21 @@ Tüm endpoint'ler, test verileri ve adım adım senaryolar: [docs/API-REHBERI.md
 
 ### iyzico sandbox ile denemek
 
-`appsettings.json` içinde `Payment:Provider` değerini `Iyzico` yap ve [sandbox-merchant.iyzipay.com](https://sandbox-merchant.iyzipay.com) üzerinden aldığın API anahtarlarını gir.
+1. [sandbox-merchant.iyzipay.com](https://sandbox-merchant.iyzipay.com) üzerinde ücretsiz test hesabı aç. Anahtarlar Ayarlar → Firma Ayarları sayfasında.
+2. Anahtarları repodaki dosyalara değil user-secrets'a yaz. Rider'da `OrderPay.Api` projesine sağ tık → Tools → .NET User Secrets:
+
+```json
+{
+  "Payment": {
+    "Provider": "Iyzico",
+    "Iyzico": { "ApiKey": "...", "SecretKey": "..." }
+  }
+}
+```
+
+3. API'yi yeniden başlat. Mağazada kart formu yerine iyzico sayfası açılır. Test kartı: `5528790000000008`.
+
+Geri dönmek için `Provider` değerini `Fake` yap. Webhook, iyzico'nun ulaşabileceği bir HTTPS adres ister; yerelde yerini arka plan kontrolü doldurur. Canlıda `Payment:Iyzico:CallbackUrl` mağazanın `/odeme/donus` adresi olmalı.
 
 ## Teknolojiler
 
@@ -120,6 +150,7 @@ C# · .NET 8 · ASP.NET Core Web API · Entity Framework Core · SQL Server · R
 ## Notlar
 
 - Admin hesabı ilk açılışta `appsettings.json` içindeki demo bilgilerle oluşturulur. Canlıda `Admin__Email`, `Admin__Password` ve `Jwt__Key` ortam değişkeninden verilmeli.
+- Canlıda `Email:SmtpHost`, `UserName`, `Password` gerçek bir SMTP servisinden verilmeli (user-secrets veya ortam değişkeni). `Store:BaseUrl` e-postalardaki bağlantıların adresidir.
 - E-posta doğrulaması henüz yok; bu yüzden aynı e-postayla verilmiş eski misafir siparişleri yeni hesaba bağlanmaz.
 - Migration'lar uygulama açılışında çalışır. Birden fazla sunucuya çıkıldığında bu adım deploy sürecine taşınmalı.
 - Yeni migration: `dotnet ef migrations add <Ad> -p src/OrderPay.Infrastructure -s src/OrderPay.Api -o Data/Migrations`
