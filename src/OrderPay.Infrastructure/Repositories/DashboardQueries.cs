@@ -33,7 +33,9 @@ public class DashboardQueries : IDashboardQueries
             .GroupBy(i => i.ProductId)
             .Select(g => new
             {
-                ProductId = g.Key, Name = g.Max(i => i.ProductName), Quantity = g.Sum(i => i.Quantity),
+                ProductId = g.Key,
+                Name = g.Max(i => i.ProductName),
+                Quantity = g.Sum(i => i.Quantity),
                 Sales = g.Sum(i => i.UnitPrice * i.Quantity)
             })
             .OrderByDescending(x => x.Quantity).ThenByDescending(x => x.Sales)

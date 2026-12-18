@@ -126,7 +126,9 @@ public class AuthService
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         await _users.AddResetTokenAsync(new PasswordResetToken
         {
-            UserId = user.Id, TokenHash = HashToken(token), ExpiresAt = DateTime.UtcNow + ResetLinkLifetime
+            UserId = user.Id,
+            TokenHash = HashToken(token),
+            ExpiresAt = DateTime.UtcNow + ResetLinkLifetime
         }, ct);
         _notifier.PasswordReset(user, token, ResetLinkLifetime);
         await _uow.SaveChangesAsync(ct);
@@ -182,7 +184,10 @@ public class AuthService
         var expires = DateTime.UtcNow + RefreshTokenLifetime;
         await _users.AddRefreshTokenAsync(new RefreshToken
         {
-            UserId = user.Id, TokenHash = HashToken(refreshToken), FamilyId = familyId, ExpiresAt = expires
+            UserId = user.Id,
+            TokenHash = HashToken(refreshToken),
+            FamilyId = familyId,
+            ExpiresAt = expires
         }, ct);
         await _uow.SaveChangesAsync(ct);
 

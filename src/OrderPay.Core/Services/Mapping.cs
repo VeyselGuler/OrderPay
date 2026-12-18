@@ -6,7 +6,7 @@ namespace OrderPay.Core.Services;
 
 internal static class Mapping
 {
-    public static ProductDto ToDto(this Product p) => 
+    public static ProductDto ToDto(this Product p) =>
         new(p.Id, p.Name, p.Price, p.Stock, p.Description, p.Category, p.ImageUrl);
 
     public static AdminProductDto ToAdminDto(this Product p) =>

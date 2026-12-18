@@ -13,32 +13,75 @@ Bu API'yi kullanan mağaza arayüzü: [OrderPay.Web](https://github.com/VeyselGu
 > An ASP.NET Core 8 order & payment API focused on real-world payment problems: idempotent charges,
 > stock consistency under concurrency, automatic refunds, iyzico integration, Redis caching and Docker.
 
+## Kısaca
+
+- Aynı ödeme isteği iki kez gelse de **kart bir kez çekilir** (idempotency key + unique index).
+- Son ürüne aynı anda gelen siparişlerde **stok eksiye düşmez** (koşullu `UPDATE`, kilit beklemesi yok).
+- Para alınıp sipariş tamamlanamazsa **otomatik iade**; iade sağlayıcıda takılırsa kaybolmaz, tekrar denenir.
+- **iyzico** entegrasyonu SDK'sız, imza doğrulamalı; müşteri siteye dönmese de ödeme arka planda eşleşir.
+- Sipariş e-postaları **outbox** ile: e-posta sunucusu çökse de sipariş durmaz, e-posta sonra gider.
+- 122 birim testi, her push'ta gerçek SQL Server ve Redis ile uçtan uca CI.
+
+| Yönetim özeti | Ödeme |
+|---|---|
+| ![Yönetim özeti](https://raw.githubusercontent.com/VeyselGuler/OrderPay.Web/main/docs/images/yonetim-ozeti.png) | ![Ödeme](https://raw.githubusercontent.com/VeyselGuler/OrderPay.Web/main/docs/images/odeme.png) |
+| **Sipariş e-postası** | **Sipariş takibi** |
+| ![Sipariş e-postası](https://raw.githubusercontent.com/VeyselGuler/OrderPay.Web/main/docs/images/eposta.png) | ![Sipariş takibi](https://raw.githubusercontent.com/VeyselGuler/OrderPay.Web/main/docs/images/siparis-takip.png) |
+
+## Mimari
+
+```mermaid
+flowchart LR
+    Web[OrderPay.Web<br/>MVC mağaza] -->|HTTP + JWT| Api
+    subgraph API[OrderPay API]
+        Api[Api<br/>Controller, middleware] --> Core[Core<br/>iş kuralları, servisler]
+        Infra[Infrastructure<br/>EF Core, Redis, iyzico, SMTP] -. arayüzleri uygular .-> Core
+    end
+    Infra --> SQL[(SQL Server)]
+    Infra --> Redis[(Redis)]
+    Infra --> Iyzico[iyzico]
+    Infra --> Smtp[SMTP / Mailpit]
+```
+
+`Core` hiçbir dış pakete bağlı değil; veritabanı, cache ve ödeme sağlayıcısı arayüz arkasında. Testler bu yüzden veritabanı açmadan, sahte sınıflarla çalışıyor.
+
 ## Özellikler
 
-- **Katmanlı mimari (N-Tier):** `Core` (iş kuralları, dış bağımlılık yok) → `Infrastructure` (EF Core, Redis, ödeme sağlayıcıları) → `Api`
+### Ödeme
+
 - **Idempotent ödeme:** `Idempotency-Key` başlığı ile aynı istek tekrar gelirse ikinci kez para çekilmez, ilk sonuç döner. Key, karta gitmeden önce `Processing` kaydıyla rezerve edilir ve unique index sayesinde aynı anda gelen ikinci istek karta hiç ulaşmadan 409 alır.
-- **Stok tutarlılığı:** Stok tek bir koşullu `UPDATE` ile düşer (`... SET Stock = Stock - 1 WHERE Stock >= 1`); aynı ürünü aynı anda alan müşteriler birbirini engellemez, stok eksiye inmez. Ödeme alındıktan sonra stok tükenirse ödeme **otomatik iade** edilir.
 - **Ödeme sağlayıcı soyutlaması:** `Fake` (internet gerektirmez, kart formu bizde) ve **iyzico Ödeme Formu** (SDK'sız, istek ve cevap imzası HMAC-SHA256). iyzico'da kart ve 3D Secure iyzico'nun sayfasındadır, kart bilgisi sunucumuza uğramaz.
 - **Mutabakat:** Müşteri öder ama siteye dönmezse sipariş yine tamamlanır. Müşterinin dönüşü, webhook ve arka plan kontrolü aynı ödemeyi bildirebilir; siparişi sadece ilki değiştirir. Bildirimin içeriğine değil, iyzico'ya sorulan sonuca güvenilir.
 - **Fiyat güvenliği:** Sipariş tutarı istemciden alınmaz, her zaman veritabanındaki fiyattan hesaplanır.
-- **Redis cache (Cache-Aside):** Ürün listesi Redis'te tutulur, ürün eklenince geçersiz kılınır. Redis yoksa bellek içi cache'e düşer; cache hatası uygulamayı durdurmaz.
+- **Stok tutarlılığı:** Stok tek bir koşullu `UPDATE` ile düşer (`... SET Stock = Stock - 1 WHERE Stock >= 1`); aynı ürünü aynı anda alan müşteriler birbirini engellemez, stok eksiye inmez. Ödeme alındıktan sonra stok tükenirse ödeme **otomatik iade** edilir.
+- **İptal ve iade:** Önce karar, stok ve "iade borcu" tek transaction'da kaydedilir, sonra ödeme sağlayıcısı çağrılır. Böylece aynı anda gelen iki iptal parayı iki kez iade edemez; sağlayıcı cevap vermezse borç `RefundPending` olarak görünür kalır ve tekrar denenebilir.
+- **Kupon ve komisyon:** Yüzde veya sabit indirim, alt sepet tutarı, son tarih, kullanım limiti. Son kullanım hakkına aynı anda gelen ödemelerden sadece biri geçer (stokla aynı koşullu `UPDATE`). Satış ortağının komisyonu sipariş anında hesaplanıp siparişe yazılır, iade süresi dolunca kesinleşir.
+
+### Sipariş ve mağaza
+
+- **Sipariş süreci:** Teslimat adresi siparişe kopyalanır. Durumlar (hazırlanıyor, kargoda, teslim edildi, iade) tek bir geçiş tablosundan geçer, adım atlanamaz ve her adım sipariş geçmişine yazılır.
+- **E-posta bildirimleri (outbox):** Sipariş ödendi, kargoda, teslim edildi, iptal ve iade e-postaları siparişi değiştiren işlemle aynı transaction'da `OutboxEmails` tablosuna yazılır; arka plandaki iş gönderir. SMTP kapalıysa sipariş yine tamamlanır, e-posta artan aralıklarla tekrar denenir. Misafir, e-postadaki bağlantıyla siparişini başka cihazdan da açabilir.
+- **Yönetim özeti:** Son 7/30/90 günün cirosu, ortalama sepet, iptal ve iadeler, günlük ciro, en çok satanlar, stoğu azalanlar ve bekleyen işler. Hesap veritabanında `GROUP BY` ile yapılır.
 - **Ürün kataloğu:** Kategori, açıklama, görsel; Türkçe karakterden bağımsız arama ("monitor" → "Monitör"), kategori filtresi ve fiyata göre sıralama.
 - **Ürün yönetimi:** Düzenleme, stok, satıştan kaldırma. Admin formu açıkken ürün satılırsa eski stok yeni stoğu ezmez: istemci okuduğu `version`'ı geri gönderir, değiştiyse 409 döner.
 - **Güvenli görsel yükleme:** Dosya türü adından değil ilk baytlarından anlaşılır (SVG/HTML reddedilir), dosya adını sunucu üretir, boyut 2 MB ile sınırlı. `IImageStorage` ile S3/Azure Blob'a geçiş tek sınıf.
-- **EF Core migration'ları:** Şema veri kaybetmeden büyür. `EnsureCreated` ile oluşmuş eski veritabanları ilk açılışta baseline alınarak yükseltilir.
+
+### Güvenlik
+
 - **Üyelik ve oturum:** Şifreler PBKDF2 ile hash'lenir (ASP.NET Core Identity'nin `PasswordHasher`'ı). 15 dakikalık JWT ve 14 günlük, tek kullanımlık refresh token; kullanılmış token tekrar gelirse o oturumun tüm token'ları iptal edilir. Veritabanında token'ın kendisi değil SHA-256 özeti durur.
+- **Şifremi unuttum:** 30 dakika geçerli, tek kullanımlık bağlantı; veritabanında sadece özeti durur. Kayıtlı olmayan e-postaya da aynı cevap döner. Şifre değişince tüm oturumlar kapanır.
 - **Sipariş gizliliği:** Siparişi sadece sahibi, admin ya da erişim anahtarını (`X-Order-Key`) taşıyan misafir görebilir ve ödeyebilir. Diğer herkese 404 döner.
 - **Deneme saldırılarına karşı:** 5 hatalı girişte hesap 15 dakika kilitlenir; giriş, kayıt ve ödemede IP başına istek sınırı vardır (429).
+
+### Altyapı ve kalite
+
+- **Katmanlı mimari (N-Tier):** `Core` (iş kuralları, dış bağımlılık yok) → `Infrastructure` (EF Core, Redis, ödeme sağlayıcıları) → `Api`
+- **Redis cache (Cache-Aside):** Ürün listesi Redis'te tutulur, ürün eklenince geçersiz kılınır. Redis yoksa bellek içi cache'e düşer; cache hatası uygulamayı durdurmaz.
+- **EF Core migration'ları:** Şema veri kaybetmeden büyür. `EnsureCreated` ile oluşmuş eski veritabanları ilk açılışta baseline alınarak yükseltilir.
 - **Merkezi hata yönetimi:** Tüm hatalar RFC 7807 `ProblemDetails` formatında döner (404 / 400 / 409 / 500).
-- **Sipariş süreci:** Teslimat adresi siparişe kopyalanır. Durumlar (hazırlanıyor, kargoda, teslim edildi, iade) tek bir geçiş tablosundan geçer, adım atlanamaz ve her adım sipariş geçmişine yazılır.
-- **İptal ve iade:** Önce karar, stok ve "iade borcu" tek transaction'da kaydedilir, sonra ödeme sağlayıcısı çağrılır. Böylece aynı anda gelen iki iptal parayı iki kez iade edemez; sağlayıcı cevap vermezse borç `RefundPending` olarak görünür kalır ve tekrar denenebilir.
-- **Kupon ve komisyon:** Yüzde veya sabit indirim, alt sepet tutarı, son tarih, kullanım limiti. Son kullanım hakkına aynı anda gelen ödemelerden sadece biri geçer (stokla aynı koşullu `UPDATE`). Satış ortağının komisyonu sipariş anında hesaplanıp siparişe yazılır, iade süresi dolunca kesinleşir.
-- **E-posta bildirimleri (outbox):** Sipariş ödendi, kargoda, teslim edildi, iptal ve iade e-postaları siparişi değiştiren işlemle aynı transaction'da `OutboxEmails` tablosuna yazılır; arka plandaki iş gönderir. SMTP kapalıysa sipariş yine tamamlanır, e-posta artan aralıklarla tekrar denenir. Misafir, e-postadaki bağlantıyla siparişini başka cihazdan da açabilir.
-- **Şifremi unuttum:** 30 dakika geçerli, tek kullanımlık bağlantı; veritabanında sadece özeti durur. Kayıtlı olmayan e-postaya da aynı cevap döner. Şifre değişince tüm oturumlar kapanır.
-- **Yönetim özeti:** Son 7/30/90 günün cirosu, ortalama sepet, iptal ve iadeler, günlük ciro, en çok satanlar, stoğu azalanlar ve bekleyen işler. Hesap veritabanında `GROUP BY` ile yapılır.
+- **Docker Compose:** API, SQL Server, Redis ve Mailpit tek komutla ayağa kalkar.
 - **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (122 test).
 - **CI (GitHub Actions):** Her push'ta testler, eksik migration kontrolü ve gerçek SQL Server + Redis ile kayıttan ödemeye uçtan uca deneme (`tests/smoke.sh`).
-- **Docker Compose:** API + SQL Server + Redis tek komutla ayağa kalkar.
 
 ## Ödeme akışı
 
