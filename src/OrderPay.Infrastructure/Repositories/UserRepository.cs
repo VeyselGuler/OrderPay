@@ -13,6 +13,9 @@ public class UserRepository : IUserRepository
     public Task<User?> GetByEmailAsync(string email, CancellationToken ct = default) =>
         _db.Users.FirstOrDefaultAsync(u => u.Email == email, ct);
 
+    public Task<User?> GetByIdAsync(int id, CancellationToken ct = default) =>
+        _db.Users.FirstOrDefaultAsync(u => u.Id == id, ct);
+
     public Task<bool> AnyAdminAsync(CancellationToken ct = default) =>
         _db.Users.AnyAsync(u => u.Role == Roles.Admin, ct);
 
@@ -37,20 +40,25 @@ public class UserRepository : IUserRepository
         _db.RefreshTokens.Where(t => t.UserId == userId && t.RevokedAt == null)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, DateTime.UtcNow), ct);
 
-    public async Task AddResetTokenAsync(PasswordResetToken token, CancellationToken ct = default) =>
-        await _db.PasswordResetTokens.AddAsync(token, ct);
+    public async Task AddTokenAsync(UserToken token, CancellationToken ct = default) =>
+        await _db.UserTokens.AddAsync(token, ct);
 
-    public Task InvalidateResetTokensAsync(int userId, CancellationToken ct = default) =>
-        _db.PasswordResetTokens.Where(t => t.UserId == userId && t.UsedAt == null)
+    public Task InvalidateTokensAsync(int userId, UserTokenPurpose purpose, CancellationToken ct = default) =>
+        _db.UserTokens.Where(t => t.UserId == userId && t.Purpose == purpose && t.UsedAt == null)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.UsedAt, DateTime.UtcNow), ct);
 
-    public Task<PasswordResetToken?> GetValidResetTokenAsync(string tokenHash, DateTime now, CancellationToken ct = default) =>
-        _db.PasswordResetTokens.Include(t => t.User)
-            .FirstOrDefaultAsync(t => t.TokenHash == tokenHash && t.UsedAt == null && t.ExpiresAt > now, ct);
+    public Task<UserToken?> GetValidTokenAsync(string tokenHash, UserTokenPurpose purpose, DateTime now,
+        CancellationToken ct = default) =>
+        _db.UserTokens.Include(t => t.User)
+            .FirstOrDefaultAsync(t => t.TokenHash == tokenHash && t.Purpose == purpose && t.UsedAt == null && t.ExpiresAt > now, ct);
 
-    public async Task<bool> TryUseResetTokenAsync(int tokenId, CancellationToken ct = default) =>
-        await _db.PasswordResetTokens.Where(t => t.Id == tokenId && t.UsedAt == null)
+    public async Task<bool> TryUseTokenAsync(int tokenId, CancellationToken ct = default) =>
+        await _db.UserTokens.Where(t => t.Id == tokenId && t.UsedAt == null)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.UsedAt, DateTime.UtcNow), ct) == 1;
+
+    public Task<int> ClaimGuestOrdersAsync(int userId, string email, CancellationToken ct = default) =>
+        _db.Orders.Where(o => o.UserId == null && o.CustomerEmail == email)
+            .ExecuteUpdateAsync(s => s.SetProperty(o => o.UserId, userId), ct);
 
     public Task RevokeFamilyAsync(Guid familyId, CancellationToken ct = default) =>
         _db.RefreshTokens.Where(t => t.FamilyId == familyId && t.RevokedAt == null)

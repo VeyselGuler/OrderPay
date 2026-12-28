@@ -20,7 +20,7 @@ Bu API'yi kullanan mağaza arayüzü: [OrderPay.Web](https://github.com/VeyselGu
 - Para alınıp sipariş tamamlanamazsa **otomatik iade**; iade sağlayıcıda takılırsa kaybolmaz, tekrar denenir.
 - **iyzico** entegrasyonu SDK'sız, imza doğrulamalı; müşteri siteye dönmese de ödeme arka planda eşleşir.
 - Sipariş e-postaları **outbox** ile: e-posta sunucusu çökse de sipariş durmaz, e-posta sonra gider.
-- 122 birim testi, her push'ta gerçek SQL Server ve Redis ile uçtan uca CI.
+- 127 birim testi ve gerçek SQL Server'la (Testcontainers) çalışan entegrasyon testleri; her push'ta CI.
 
 | Yönetim özeti | Ödeme |
 |---|---|
@@ -69,6 +69,7 @@ flowchart LR
 ### Güvenlik
 
 - **Üyelik ve oturum:** Şifreler PBKDF2 ile hash'lenir (ASP.NET Core Identity'nin `PasswordHasher`'ı). 15 dakikalık JWT ve 14 günlük, tek kullanımlık refresh token; kullanılmış token tekrar gelirse o oturumun tüm token'ları iptal edilir. Veritabanında token'ın kendisi değil SHA-256 özeti durur.
+- **E-posta doğrulama:** Kayıtta 24 saat geçerli, tek kullanımlık bağlantı gider. Doğrulanınca aynı e-postayla daha önce üye olmadan verilmiş siparişler hesaba bağlanır; doğrulanmadan bağlanmaz, yoksa başkasının adresiyle kayıt olan onun siparişlerini görürdü. Bağlantı mağazada onay butonuyla kullanılır: e-posta servislerinin güvenlik taraması bağlantıyı açsa da harcanmaz.
 - **Şifremi unuttum:** 30 dakika geçerli, tek kullanımlık bağlantı; veritabanında sadece özeti durur. Kayıtlı olmayan e-postaya da aynı cevap döner. Şifre değişince tüm oturumlar kapanır.
 - **Sipariş gizliliği:** Siparişi sadece sahibi, admin ya da erişim anahtarını (`X-Order-Key`) taşıyan misafir görebilir ve ödeyebilir. Diğer herkese 404 döner.
 - **Deneme saldırılarına karşı:** 5 hatalı girişte hesap 15 dakika kilitlenir; giriş, kayıt ve ödemede IP başına istek sınırı vardır (429).
@@ -80,7 +81,10 @@ flowchart LR
 - **EF Core migration'ları:** Şema veri kaybetmeden büyür. `EnsureCreated` ile oluşmuş eski veritabanları ilk açılışta baseline alınarak yükseltilir.
 - **Merkezi hata yönetimi:** Tüm hatalar RFC 7807 `ProblemDetails` formatında döner (404 / 400 / 409 / 500).
 - **Docker Compose:** API, SQL Server, Redis ve Mailpit tek komutla ayağa kalkar.
-- **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (122 test).
+- **Birim testleri (xUnit):** Ödeme akışının kritik senaryoları test edildi (127 test).
+- **Entegrasyon testleri:** API, Docker'da açılan gerçek bir SQL Server'a bağlı çalıştırılır (`WebApplicationFactory` + Testcontainers). Aynı ödemeyi 8 kez aynı anda göndermek, son ürüne 6 müşterinin aynı anda saldırması, çalınan refresh token, e-posta doğrulamayla sipariş bağlama burada gerçek veritabanında denenir.
+- **Sağlık kontrolü:** `/health/live` süreç ayakta mı, `/health/ready` veritabanı, cache ve e-posta kuyruğu. Veritabanı yoksa 503 (trafik kesilir); cache ya da e-posta sorunluysa "Degraded" ama 200, çünkü sipariş alınmaya devam eder.
+- **Takip numarası (correlation id):** Her isteğin numarası `X-Correlation-ID` başlığında ve hata cevabındaki `traceId`'de döner, o isteğin her log satırına eklenir. Mağaza kendi numarasını API'ye iletir; bir hata iki uygulamanın logunda aynı numarayla bulunur. Canlıda loglar JSON.
 - **CI (GitHub Actions):** Her push'ta testler, eksik migration kontrolü ve gerçek SQL Server + Redis ile kayıttan ödemeye uçtan uca deneme (`tests/smoke.sh`).
 
 ## Ödeme akışı
@@ -132,11 +136,24 @@ Swagger: http://localhost:8080/swagger · Giden e-postalar: http://localhost:802
 
 Veritabanı ilk açılışta migration'larla otomatik oluşturulur ve örnek ürünler eklenir.
 
+### Sunucuda (HTTPS ile)
+
+`OrderPay` ve `OrderPay.Web` yan yana klonlanmış olmalı. SQL Server yüzünden en az 2 GB bellekli, x64 bir sunucu gerekir.
+
+```bash
+cp .env.example .env   # alan adını ve şifreleri doldur
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+Dışarıya sadece Caddy açılır; HTTPS sertifikasını kendisi alır. API'den yalnızca ürün görselleri ve iyzico bildirimi internetten görünür. `.env`'de eksik değer varsa hiçbir şey başlamaz, böylece demo şifreleriyle canlıya çıkılamaz.
+
 ### Testler
 
 ```bash
 dotnet test
 ```
+
+Entegrasyon testleri SQL Server konteynerini kendisi açıp kapatır; Docker'ın çalışıyor olması yeterli. Sadece birim testleri: `dotnet test tests/OrderPay.Tests`.
 
 Çalışan API'ye karşı uçtan uca deneme (`jq` gerekir):
 
@@ -194,7 +211,6 @@ C# · .NET 8 · ASP.NET Core Web API · Entity Framework Core · SQL Server · R
 
 - Admin hesabı ilk açılışta `appsettings.json` içindeki demo bilgilerle oluşturulur. Canlıda `Admin__Email`, `Admin__Password` ve `Jwt__Key` ortam değişkeninden verilmeli.
 - Canlıda `Email:SmtpHost`, `UserName`, `Password` gerçek bir SMTP servisinden verilmeli (user-secrets veya ortam değişkeni). `Store:BaseUrl` e-postalardaki bağlantıların adresidir.
-- E-posta doğrulaması henüz yok; bu yüzden aynı e-postayla verilmiş eski misafir siparişleri yeni hesaba bağlanmaz.
 - Migration'lar uygulama açılışında çalışır. Birden fazla sunucuya çıkıldığında bu adım deploy sürecine taşınmalı.
 - Yeni migration: `dotnet ef migrations add <Ad> -p src/OrderPay.Infrastructure -s src/OrderPay.Api -o Data/Migrations`
 - Sıradaki adımlar: [docs/YOL-HARITASI.md](docs/YOL-HARITASI.md)

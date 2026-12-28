@@ -1,0 +1,83 @@
+# Sunucuda çalıştırmak için: cp .env.example .env, değerleri doldur, sonra
+#   docker compose -f docker-compose.prod.yml up -d --build
+# Dışarıya sadece Caddy açıktır; API, SQL Server, Redis ve Mailpit internetten görünmez.
+# ":?" ile biten değişken .env'de yoksa hiçbir şey başlamaz: demo şifresiyle canlıya çıkılamaz.
+name: orderpay-prod
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - web
+    environment:
+      DOMAIN: "${DOMAIN:?.env dosyasında DOMAIN yok}"
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+
+  web:
+    build: ../OrderPay.Web
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      # Caddy'nin yazdığı X-Forwarded-For / Proto okunsun: rate limit gerçek IP'ye bakar, https yönlendirmesi döngüye girmez.
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      OrderPayApi__BaseUrl: "http://api:8080"
+      OrderPayApi__PublicBaseUrl: "https://${DOMAIN}"
+    volumes:
+      - webkeys:/home/app/.aspnet/DataProtection-Keys
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      - sqlserver
+      - redis
+      - mailpit
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Default: "Server=sqlserver,1433;Database=OrderPay;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True"
+      ConnectionStrings__Redis: "redis:6379"
+      Jwt__Key: "${JWT_KEY:?.env dosyasında JWT_KEY yok}"
+      Admin__Email: "${ADMIN_EMAIL:?.env dosyasında ADMIN_EMAIL yok}"
+      Admin__Password: "${ADMIN_PASSWORD:?.env dosyasında ADMIN_PASSWORD yok}"
+      Payment__Provider: "${PAYMENT_PROVIDER:-Fake}"
+      Payment__Iyzico__ApiKey: "${IYZICO_API_KEY:-}"
+      Payment__Iyzico__SecretKey: "${IYZICO_SECRET_KEY:-}"
+      Payment__Iyzico__CallbackUrl: "https://${DOMAIN}/odeme/donus"
+      Store__BaseUrl: "https://${DOMAIN}"
+      # Demo: e-postalar gerçek kutuya gitmez, sunucudaki Mailpit'te birikir.
+      Email__SmtpHost: "mailpit"
+    volumes:
+      - uploads:/app/uploads
+
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Express"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:?.env dosyasında MSSQL_SA_PASSWORD yok}"
+    volumes:
+      - sqldata:/var/opt/mssql
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+
+volumes:
+  caddy:
+  webkeys:
+  uploads:
+  sqldata:

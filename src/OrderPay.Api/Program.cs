@@ -7,7 +7,9 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using OrderPay.Api.Auth;
+using OrderPay.Api.Health;
 using OrderPay.Api.Middleware;
 using OrderPay.Core.Services;
 using OrderPay.Infrastructure;
@@ -17,6 +19,13 @@ using OrderPay.Infrastructure.Storage;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddInfrastructure(builder.Configuration);
+
+// --- Loglar: her satırda isteğin takip numarası (CorrelationId) olsun. Canlıda JSON: log toplayıcı alanlara ayırabilsin. ---
+builder.Logging.ClearProviders();
+if (builder.Environment.IsDevelopment())
+    builder.Logging.AddSimpleConsole(o => { o.IncludeScopes = true; o.SingleLine = true; o.TimestampFormat = "HH:mm:ss "; });
+else
+    builder.Logging.AddJsonConsole(o => { o.IncludeScopes = true; o.UseUtcTimestamp = true; });
 
 // --- Kimlik doğrulama (JWT) ---
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
@@ -85,10 +94,15 @@ builder.Services.AddSwaggerGen(c =>
     if (File.Exists(xml)) c.IncludeXmlComments(xml);
 });
 
-builder.Services.AddHealthChecks();
+// /health/live: süreç ayakta mı (bağımlılıklara bakmaz). /health/ready: trafik almaya hazır mı.
+builder.Services.AddHealthChecks()
+    .AddCheck<DatabaseHealthCheck>("database", tags: ["ready"])
+    .AddCheck<CacheHealthCheck>("cache", tags: ["ready"])
+    .AddCheck<EmailOutboxHealthCheck>("email", tags: ["ready"]);
 
 var app = builder.Build();
 
+app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseMiddleware<ExceptionHandlingMiddleware>();
 
 app.UseSwagger();
@@ -111,7 +125,10 @@ app.UseAuthorization();
 app.UseRateLimiter();
 
 app.MapControllers();
-app.MapHealthChecks("/health");
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
+var ready = new HealthCheckOptions { Predicate = c => c.Tags.Contains("ready"), ResponseWriter = HealthResponse.WriteAsync };
+app.MapHealthChecks("/health/ready", ready);
+app.MapHealthChecks("/health", ready);
 app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
 
 await InitializeDatabaseAsync(app);

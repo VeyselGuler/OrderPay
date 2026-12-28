@@ -9,13 +9,14 @@ namespace OrderPay.Tests;
 
 public class AuthTests
 {
-    private readonly FakeUserRepository _users = new();
     private readonly FakeStore _store = new();
+    private readonly FakeUserRepository _users;
     private readonly AuthService _auth;
     private readonly OrderService _orders;
 
     public AuthTests()
     {
+        _users = new FakeUserRepository(_store);
         var uow = new FakeUnitOfWork(_store);
         _auth = new AuthService(_users, new FakeHasher(), new FakeIssuer(), uow, TestData.Notifier(_store));
         _store.Products.Add(new Product { Id = 1, Name = "Klavye", Price = 100m, Stock = 5 });
@@ -153,7 +154,7 @@ public class AuthTests
 
         await Assert.ThrowsAsync<BusinessRuleException>(() => _auth.ResetPasswordAsync(new ResetPasswordRequest(old, "yeni-sifre-1")));
 
-        _users.ResetTokens.Last().ExpiresAt = DateTime.UtcNow.AddSeconds(-1);
+        _users.ResetTokens.Last(t => t.Purpose == UserTokenPurpose.PasswordReset).ExpiresAt = DateTime.UtcNow.AddSeconds(-1);
         await Assert.ThrowsAsync<BusinessRuleException>(() => _auth.ResetPasswordAsync(new ResetPasswordRequest(latest, "yeni-sifre-1")));
         await Assert.ThrowsAsync<BusinessRuleException>(() => _auth.ResetPasswordAsync(new ResetPasswordRequest("", "yeni-sifre-1")));
     }
@@ -169,9 +170,79 @@ public class AuthTests
         public (string Token, DateTime ExpiresAt) Issue(User user) => ("jwt", DateTime.UtcNow.AddMinutes(15));
     }
 
-    private class FakeUserRepository : IUserRepository
+    private string LinkFromEmail(string subject) =>
+        System.Text.RegularExpressions.Regex.Match(_store.Emails.Last(e => e.Subject.Contains(subject)).HtmlBody, "token=([0-9A-F]+)").Groups[1].Value;
+
+    [Fact]
+    public async Task Registration_sends_a_verification_link_and_the_user_starts_unverified()
+    {
+        var session = await Register();
+
+        Assert.False(session.User.EmailVerified);
+        Assert.Single(_store.Emails, e => e.Subject.Contains("E-postanı doğrula") && e.To == "ayse@test.com");
+        Assert.Single(_users.ResetTokens, t => t.Purpose == UserTokenPurpose.EmailVerification && t.UserId == session.User.Id);
+    }
+
+    [Fact]
+    public async Task Verifying_claims_old_guest_orders_with_the_same_email_but_not_others()
+    {
+        var mine = await _orders.CreateAsync(new CreateOrderRequest("AYSE@test.com", [new(1, 1)], TestData.Address));
+        var someoneElse = await _orders.CreateAsync(new CreateOrderRequest("baska@test.com", [new(1, 1)], TestData.Address));
+        var session = await Register();
+        Assert.Null(_store.Orders.Single(o => o.Id == mine.Id).UserId); // kayıt tek başına bağlamaz
+
+        var result = await _auth.VerifyEmailAsync(LinkFromEmail("E-postanı doğrula"));
+
+        Assert.Equal(1, result.LinkedOrders);
+        Assert.Equal(session.User.Id, _store.Orders.Single(o => o.Id == mine.Id).UserId);
+        Assert.Null(_store.Orders.Single(o => o.Id == someoneElse.Id).UserId);
+        Assert.NotNull(_users.Users.Single().EmailVerifiedAt);
+        Assert.True((await Login("gizli-sifre"))!.User.EmailVerified);
+    }
+
+    [Fact]
+    public async Task Verification_link_works_once_and_cannot_be_used_as_a_reset_link()
+    {
+        await Register();
+        var token = LinkFromEmail("E-postanı doğrula");
+
+        await Assert.ThrowsAsync<BusinessRuleException>(() => _auth.ResetPasswordAsync(new ResetPasswordRequest(token, "yeni-sifre-1")));
+        await _auth.VerifyEmailAsync(token);
+        await Assert.ThrowsAsync<BusinessRuleException>(() => _auth.VerifyEmailAsync(token));
+        await Assert.ThrowsAsync<BusinessRuleException>(() => _auth.VerifyEmailAsync(null));
+    }
+
+    [Fact]
+    public async Task Resend_invalidates_the_old_link_and_does_nothing_once_verified()
+    {
+        var session = await Register();
+        var old = LinkFromEmail("E-postanı doğrula");
+
+        await _auth.ResendVerificationAsync(session.User.Id);
+        await Assert.ThrowsAsync<BusinessRuleException>(() => _auth.VerifyEmailAsync(old));
+        await _auth.VerifyEmailAsync(LinkFromEmail("E-postanı doğrula"));
+
+        var sent = _store.Emails.Count;
+        await _auth.ResendVerificationAsync(session.User.Id);
+        Assert.Equal(sent, _store.Emails.Count);
+    }
+
+    [Fact]
+    public async Task Password_reset_also_verifies_the_email()
+    {
+        await Register();
+        await _auth.RequestPasswordResetAsync("ayse@test.com");
+
+        await _auth.ResetPasswordAsync(new ResetPasswordRequest(ResetTokenFromEmail(), "yeni-sifre-1"));
+
+        Assert.NotNull(_users.Users.Single().EmailVerifiedAt);
+    }
+
+    private class FakeUserRepository(FakeStore store) : IUserRepository
     {
         public List<User> Users { get; } = new();
+        public Task<User?> GetByIdAsync(int id, CancellationToken ct = default) =>
+            Task.FromResult(Users.FirstOrDefault(u => u.Id == id));
         private readonly List<RefreshToken> _tokens = new();
 
         public Task<User?> GetByEmailAsync(string email, CancellationToken ct = default) =>
@@ -205,32 +276,38 @@ public class AuthTests
             t.RevokedAt = DateTime.UtcNow;
             return Task.FromResult(true);
         }
-        public List<PasswordResetToken> ResetTokens { get; } = new();
+        public List<UserToken> ResetTokens { get; } = new();
         public Task RevokeAllAsync(int userId, CancellationToken ct = default)
         {
             foreach (var t in _tokens.Where(t => t.UserId == userId)) t.RevokedAt ??= DateTime.UtcNow;
             return Task.CompletedTask;
         }
-        public Task AddResetTokenAsync(PasswordResetToken token, CancellationToken ct = default)
+        public Task AddTokenAsync(UserToken token, CancellationToken ct = default)
         {
             token.Id = ResetTokens.Count + 1;
-            token.User = Users.Single(u => u.Id == token.UserId);
+            token.UserId = token.User.Id;
             ResetTokens.Add(token);
             return Task.CompletedTask;
         }
-        public Task InvalidateResetTokensAsync(int userId, CancellationToken ct = default)
+        public Task InvalidateTokensAsync(int userId, UserTokenPurpose purpose, CancellationToken ct = default)
         {
-            foreach (var t in ResetTokens.Where(t => t.UserId == userId)) t.UsedAt ??= DateTime.UtcNow;
+            foreach (var t in ResetTokens.Where(t => t.UserId == userId && t.Purpose == purpose)) t.UsedAt ??= DateTime.UtcNow;
             return Task.CompletedTask;
         }
-        public Task<PasswordResetToken?> GetValidResetTokenAsync(string tokenHash, DateTime now, CancellationToken ct = default) =>
-            Task.FromResult(ResetTokens.FirstOrDefault(t => t.TokenHash == tokenHash && t.UsedAt == null && t.ExpiresAt > now));
-        public Task<bool> TryUseResetTokenAsync(int tokenId, CancellationToken ct = default)
+        public Task<UserToken?> GetValidTokenAsync(string tokenHash, UserTokenPurpose purpose, DateTime now, CancellationToken ct = default) =>
+            Task.FromResult(ResetTokens.FirstOrDefault(t => t.TokenHash == tokenHash && t.Purpose == purpose && t.UsedAt == null && t.ExpiresAt > now));
+        public Task<bool> TryUseTokenAsync(int tokenId, CancellationToken ct = default)
         {
             var t = ResetTokens.Single(x => x.Id == tokenId);
             if (t.UsedAt is not null) return Task.FromResult(false);
             t.UsedAt = DateTime.UtcNow;
             return Task.FromResult(true);
+        }
+        public Task<int> ClaimGuestOrdersAsync(int userId, string email, CancellationToken ct = default)
+        {
+            var orders = store.Orders.Where(o => o.UserId == null && o.CustomerEmail == email).ToList();
+            orders.ForEach(o => o.UserId = userId);
+            return Task.FromResult(orders.Count);
         }
         public Task RevokeFamilyAsync(Guid familyId, CancellationToken ct = default)
         {

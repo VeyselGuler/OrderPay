@@ -33,6 +33,9 @@ Swagger: http://localhost:8080/swagger (Docker ile). Rider'dan çalıştırırsa
 | 12 | `POST /api/auth/forgot-password` | `{ "email": "..." }`. Kayıtlıysa sıfırlama bağlantısı e-postayla gider. Her durumda 204. | Herkes |
 | 13 | `POST /api/auth/reset-password` | `{ "token": "...", "newPassword": "..." }`. Bağlantı geçersizse 400. Tüm oturumlar kapanır. | E-postadaki bağlantı |
 | 14 | `GET /api/admin/dashboard?days=30` | Ciro, sipariş sayıları, günlük ciro, en çok satanlar, azalan stok, bekleyen işler. | **Admin** |
+| 15 | `POST /api/auth/verify-email` | `{ "token": "..." }`. E-postayı doğrular, aynı e-postalı misafir siparişlerini hesaba bağlar: `{ "linkedOrders": 1 }`. Geçersizse 400. | E-postadaki bağlantı |
+| 16 | `POST /api/auth/resend-verification` | Doğrulama e-postasını tekrar gönderir, eski bağlantı geçersiz olur. 204. | Giriş yapmış üye |
+| 17 | `GET /health/live`, `GET /health/ready` | Süreç ayakta mı; veritabanı, cache ve e-posta kuyruğu hazır mı (JSON, her kontrolün süresiyle). | Herkes |
 
 Sipariş durumları: `Pending` (ödeme bekliyor) → `Paid` (ödendi) veya `PaymentFailed` (reddedildi, yeni key ile tekrar denenebilir).
 
@@ -207,7 +210,18 @@ Kurulum README'de. `POST /api/orders/{id}/payment-page` → dönen adresi taray�
 
 **Şifre sıfırlamada neye dikkat ettik?** Kayıtlı olmayan e-postaya da aynı cevap (üye listesi sızmasın), token'ın sadece SHA-256 özeti saklanır, 30 dakika geçerli ve tek kullanımlık, yeni bağlantı istenince eskisi geçersiz olur, sayfa `Referrer-Policy: no-referrer` ile açılır, şifre değişince tüm refresh token'lar iptal edilir ve kullanıcıya "şifren değişti" e-postası gider.
 
-### 12. Cache'i gözünle gör (isteğe bağlı)
+### 12. E-posta doğrulama ve takip numarası
+
+1. Üye ol: Mailpit'e "E-postanı doğrula" gelir. Cevaptaki `user.emailVerified` false.
+2. Kayıttan önce aynı e-postayla misafir sipariş vermiştin: `GET /api/orders/mine` boş. Bağlantıdaki `token` ile `verify-email` çağır: `linkedOrders: 1`, sipariş artık listede.
+3. Aynı token'ı tekrar gönder: 400. Şifre sıfırlama bağlantısı doğrulama yerine kullanılamaz, tersi de.
+4. Herhangi bir isteğe `X-Correlation-ID: deneme-12345` başlığı ekle: cevapta aynı başlık döner, API konsolundaki satırda `CorrelationId:deneme-12345` görünür.
+
+**Neden kayıt olunca eski siparişleri hemen bağlamıyoruz?** E-posta adresini yazmak sahibi olduğunu kanıtlamaz. Başkasının adresiyle kayıt olan biri onun adresini, telefonunu ve siparişlerini görürdü. Bağlantıya tıklayabilen kişi adresin sahibidir.
+
+**Neden mağazada bağlantı açılınca hemen doğrulamıyoruz?** Bazı e-posta servisleri gelen bağlantıları güvenlik için kendisi açar. GET'te doğrulasaydık tek kullanımlık bağlantı kullanıcı tıklamadan harcanırdı. Sayfa önce bir buton gösterir, doğrulama POST ile yapılır.
+
+### 13. Cache'i gözünle gör (isteğe bağlı)
 ```bash
 docker exec -it orderpay-redis-1 redis-cli keys '*'
 ```

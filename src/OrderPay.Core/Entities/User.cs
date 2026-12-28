@@ -9,6 +9,9 @@ public class User
     public string Role { get; set; } = Roles.Customer;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
+    /// <summary>E-postadaki bağlantıya tıklandığı an. Null ise adresin bu kişiye ait olduğu kanıtlanmadı.</summary>
+    public DateTime? EmailVerifiedAt { get; set; }
+
     // Şifre deneme saldırısına karşı: art arda hatalı girişte hesap kısa süre kilitlenir.
     public int FailedLoginCount { get; set; }
     public DateTime? LockedUntil { get; set; }

@@ -61,6 +61,16 @@ public class Notifier
             "<p>Bu isteği sen yapmadıysan bu e-postayı yok say; şifren değişmez.</p>");
     }
 
+    public void VerifyEmail(User user, string token, TimeSpan validFor)
+    {
+        var link = $"{_store.BaseUrl.TrimEnd('/')}/Account/VerifyEmail?token={token}";
+        Add($"verify-{Guid.NewGuid():N}", user.Email, "E-postanı doğrula",
+            $"<p>Merhaba {E(user.FullName)},</p><p>Hesabını tamamlamak için e-posta adresini doğrula. Bağlantı {validFor.TotalHours:0} saat geçerli.</p>" +
+            Button(link, "E-postamı doğrula") +
+            "<p>Daha önce bu adresle üye olmadan sipariş verdiysen, doğrulayınca o siparişler de hesabında görünür.</p>" +
+            "<p>Hesabı sen açmadıysan bu e-postayı yok say.</p>");
+    }
+
     public void PasswordChanged(User user) =>
         Add($"changed-{user.Id}-{Guid.NewGuid():N}", user.Email, "Şifren değiştirildi",
             $"<p>Merhaba {E(user.FullName)},</p><p>Hesabının şifresi az önce değiştirildi ve tüm cihazlarda oturumun kapatıldı.</p>" +

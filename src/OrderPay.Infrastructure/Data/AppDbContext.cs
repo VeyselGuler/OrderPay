@@ -16,7 +16,7 @@ public class AppDbContext : DbContext
     public DbSet<OrderEvent> OrderEvents => Set<OrderEvent>();
     public DbSet<User> Users => Set<User>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
-    public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
+    public DbSet<UserToken> UserTokens => Set<UserToken>();
     public DbSet<OutboxEmail> OutboxEmails => Set<OutboxEmail>();
 
     protected override void OnModelCreating(ModelBuilder b)
@@ -99,11 +99,11 @@ public class AppDbContext : DbContext
             e.HasOne(t => t.User).WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
-        b.Entity<PasswordResetToken>(e =>
+        b.Entity<UserToken>(e =>
         {
             e.Property(t => t.TokenHash).HasMaxLength(64).IsRequired();
             e.HasIndex(t => t.TokenHash).IsUnique();
-            e.HasIndex(t => t.UserId);
+            e.HasIndex(t => new { t.UserId, t.Purpose });
             e.HasOne(t => t.User).WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 

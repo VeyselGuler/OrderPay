@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using OrderPay.Api.Auth;
@@ -50,6 +52,26 @@ public class AuthController : ControllerBase
     public async Task<IActionResult> ResetPassword(ResetPasswordRequest request, CancellationToken ct)
     {
         await _auth.ResetPasswordAsync(request, ct);
+        return NoContent();
+    }
+
+    /// <summary>E-postadaki doğrulama bağlantısı. Aynı e-postayla verilmiş misafir siparişleri hesaba bağlanır.</summary>
+    [HttpPost("verify-email")]
+    [EnableRateLimiting(RateLimits.Sensitive)]
+    [ProducesResponseType(typeof(VerifyEmailResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public Task<VerifyEmailResponse> VerifyEmail(VerifyEmailRequest request, CancellationToken ct) =>
+        _auth.VerifyEmailAsync(request.Token, ct);
+
+    /// <summary>Doğrulama e-postasını tekrar gönderir. E-posta zaten doğrulandıysa bir şey yapmaz.</summary>
+    [Authorize]
+    [HttpPost("resend-verification")]
+    [EnableRateLimiting(RateLimits.Sensitive)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> ResendVerification(CancellationToken ct)
+    {
+        if (int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
+            await _auth.ResendVerificationAsync(userId, ct);
         return NoContent();
     }
 
