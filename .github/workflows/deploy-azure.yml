@@ -1,0 +1,28 @@
+# API'yi Azure App Service'e yükler. Elle çalışır: GitHub > Actions > "Azure'a yükle" > Run workflow.
+# Gerekenler (Settings > Secrets and variables > Actions):
+#   Variable AZURE_API_APP: App Service adı (ör. orderpay-api-veysel)
+#   Secret   AZURE_API_PUBLISH_PROFILE: Azure portalında App Service > "Download publish profile" içeriği
+name: Azure'a yükle
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet test -c Release
+      - run: dotnet publish src/OrderPay.Api -c Release -o publish
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.AZURE_API_APP }}
+          publish-profile: ${{ secrets.AZURE_API_PUBLISH_PROFILE }}
+          package: publish

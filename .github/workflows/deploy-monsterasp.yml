@@ -1,0 +1,43 @@
+# API'yi MonsterASP.NET'e Web Deploy ile yükler. Elle çalışır: GitHub > Actions > "MonsterASP'e yükle" > Run workflow.
+# Gerekenler (Settings > Secrets and variables > Actions):
+#   Variable MONSTERASP_SITE: panelde Deploy > "Visual Studio access" kartındaki Site (ör. site123955)
+#   Secret   MONSTERASP_PASSWORD: aynı karttaki Password
+# Bağlantı dizesi, JWT anahtarı, iyzico anahtarları repoda değil, panelde ortam değişkeni olarak durur.
+name: MonsterASP'e yükle
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    # msdeploy sadece Windows'ta çalışır.
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PROJECT: src/OrderPay.Api
+      SITE: ${{ vars.MONSTERASP_SITE }}
+      DEPLOY_PASSWORD: ${{ secrets.MONSTERASP_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet publish $env:PROJECT -c Release -o publish
+      - name: Web Deploy
+        shell: pwsh
+        run: |
+          $paths = "C:\Program Files\IIS\Microsoft Web Deploy V3\msdeploy.exe", "C:\Program Files (x86)\IIS\Microsoft Web Deploy V3\msdeploy.exe"
+          if (-not ($paths | Where-Object { Test-Path $_ })) { choco install webdeploy -y --no-progress | Out-Null }
+          $msdeploy = $paths | Where-Object { Test-Path $_ } | Select-Object -First 1| Out-Null }
+          $publish = (Resolve-Path publish).Path
+          $url = "https://$env:SITE.siteasp.net:8172/msdeploy.axd?site=$env:SITE"
+          # AppOffline: çalışan uygulama dosyaları kilitlemesin. DoNotDelete: yüklenen ürün görselleri silinmesin.
+          & $msdeploy -verb:sync `
+            "-source:contentPath=$publish" `
+            "-dest:contentPath=$env:SITE,computerName=$url,userName=$env:SITE,password=$env:DEPLOY_PASSWORD,authtype=Basic,includeAcls=False" `
+            -allowUntrusted -enableRule:AppOffline -enableRule:DoNotDeleteRule `
+            -disableLink:AppPoolExtension -disableLink:ContentExtension -disableLink:CertificateExtension
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
